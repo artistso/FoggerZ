@@ -1,0 +1,32 @@
+{
+  "name": "Foggerz",
+  "description": "A GPU-accelerated 2D animation and drawing studio: OpenGL ES brush engine, layers with blend modes, a frame-based timeline with multi-frame onion skinning and playback, undo/redo, HSV color picker, eyedropper, flood fill, and export to MP4, GIF and PNG. Tablet/stylus-first.",
+  "version": "0.1.0",
+  "platform": "android",
+  "framework": "kotlin-compose",
+  "language": "kotlin",
+  "packageName": "com.foggerz.studio",
+  "applicationId": "com.foggerz.studio",
+  "appName": "Foggerz",
+  "versionName": "0.1.0",
+  "versionCode": 1,
+  "minSdk": 26,
+  "targetSdk": 34,
+  "compileSdk": 34,
+  "orientation": "userLandscape",
+  "mainActivity": "com.foggerz.studio.MainActivity",
+  "entryPoint": "com.foggerz.studio.MainActivity",
+  "gradleModule": "app",
+  "gradleTasks": {
+    "apk": "assembleRelease",
+    "bundle": "bundleRelease",
+    "debug": "assembleDebug"
+  },
+  "jdkVersion": "17",
+  "agpVersion": "8.5.2",
+  "kotlinVersion": "1.9.24",
+  "gradleVersion": "8.9",
+  "permissions": [],
+  "requiresGlEsVersion": "3.0",
+  "icon": "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"
+}

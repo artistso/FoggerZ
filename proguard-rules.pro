@@ -1,5 +1,5 @@
 # Project Model
--keep class com.inkframe.core.model.** { *; }
+-keep class com.foggerz.core.model.** { *; }
 
 # Prevent shrinking of Enums used in JSON (BlendMode)
 -keepclassmembers enum * {

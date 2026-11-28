@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to InkFrame Studio are documented here. The format is based on
+All notable changes to Foggerz Studio are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 semantic versioning once it reaches a public release.
 
@@ -148,7 +148,7 @@ semantic versioning once it reaches a public release.
 - 12 new tests (`ViewportTransformTest`), 90 total.
 
 ### Added (save / load)
-- **`.inkframe` project persistence** — save/load a project as a ZIP of `document.json`
+- **`.foggerz` project persistence** — save/load a project as a ZIP of `document.json`
   + one PNG per cel surface, with Open/Save buttons in the top toolbar.
 - `Json` — a small dependency-free JSON parser/writer (`core-common`).
 - `ProjectCodec` — `Project` ⇄ JSON with `FORMAT_VERSION`, tolerant decoding, and a

@@ -1,6 +1,6 @@
-# InkFrame Architecture
+# Foggerz Architecture
 
-This document describes how InkFrame is structured, how a brush stroke travels from a
+This document describes how Foggerz is structured, how a brush stroke travels from a
 stylus to pixels on screen, and what's planned next.
 
 ---
@@ -177,7 +177,7 @@ Project
 
 ## 6. Roadmap (prioritized)
 
-## 2c. Persistence — the `.inkframe` package
+## 2c. Persistence — the `.foggerz` package
 
 A project saves as a ZIP with this layout:
 
@@ -321,7 +321,7 @@ TimelineOps (core-model, pure)            StudioState wiring            engine (
 ## 2g. GL context-loss recovery
 
 When Android backgrounds the app it may destroy the EGL context; every GL texture and
-FBO then becomes invalid, so all artwork would vanish from the GPU. InkFrame handles this
+FBO then becomes invalid, so all artwork would vanish from the GPU. Foggerz handles this
 with two layers of defence:
 
 ```
@@ -590,7 +590,7 @@ PlaybackOps (core-model, pure)         StudioState                  StudioScreen
    only its dirty rectangle and registers a `StrokeCommand` on the engine's `UndoStack`
    (via `pushAlreadyApplied`, since the stroke is already on the cel). Toolbar undo/redo
    buttons reflect availability. See "Undo/redo & dirty-region snapshots" below.
-3. ~~**Persistence**~~ ✅ **Done.** `.inkframe` = zip of `document.json` + one PNG per cel
+3. ~~**Persistence**~~ ✅ **Done.** `.foggerz` = zip of `document.json` + one PNG per cel
    surface (read back via `glReadPixels`, restored via `glTexSubImage2D`). See §2c.
    Save/Open now go through the **Storage Access Framework** (§2h), so projects live
    anywhere the user chooses. *Still to add: a project browser and autosave.*
