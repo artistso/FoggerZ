@@ -168,4 +168,45 @@ class TimelineOpsTest {
     fun insertFrames_rejectsNonPositiveCount() {
         TimelineOps.insertFrames(scene(3, listOf(layer())), at = 0, count = 0)
     }
+
+    // ---- Exposure span (edge-drag) ------------------------------------------
+
+    @Test
+    fun withExposure_lengthen_insertsFramesAndPushesNextCel() {
+        val a = layer(0 to 10L, 2 to 20L)
+        val s = scene(3, listOf(a))
+        val r = TimelineOps.withExposure(s, "l", frame = 0, newSpan = 5)
+        assertEquals(6, r.frameCount)               // 3 + (5 - 2)
+        assertEquals(10L, r.layers[0].cels[0]!!.surfaceId)
+        assertEquals(20L, r.layers[0].cels[5]!!.surfaceId) // 2 -> 5
+        // Span of frame 0 is now 5 frames wide on the layer (0..4 hold cel 0).
+        assertEquals(10L, r.layers[0].celAt(4)?.surfaceId)
+    }
+
+    @Test
+    fun withExposure_shorten_removesFramesAndPullsNextCel() {
+        val a = layer(0 to 10L, 6 to 20L)
+        val s = scene(7, listOf(a))
+        val r = TimelineOps.withExposure(s, "l", frame = 0, newSpan = 2)
+        assertEquals(3, r.frameCount)               // 7 - (6 - 2)
+        assertEquals(20L, r.layers[0].cels[2]!!.surfaceId) // 6 -> 2
+    }
+
+    @Test
+    fun withExposure_toSceneEnd_usesFrameCountAsSpanEnd() {
+        val a = layer(1 to 10L)
+        val s = scene(4, listOf(a))
+        val r = TimelineOps.withExposure(s, "l", frame = 1, newSpan = 6)
+        assertEquals(7, r.frameCount)               // span was 3, +3
+        assertEquals(10L, r.layers[0].celAt(6)?.surfaceId)
+    }
+
+    @Test
+    fun withExposure_noCelOrSameSpan_returnsSameScene() {
+        val a = layer(0 to 10L, 3 to 20L)
+        val s = scene(4, listOf(a))
+        assertSame(s, TimelineOps.withExposure(s, "l", frame = 1, newSpan = 2)) // no cel at 1
+        assertSame(s, TimelineOps.withExposure(s, "l", frame = 0, newSpan = 3)) // span already 3
+        assertSame(s, TimelineOps.withExposure(s, "missing", frame = 0, newSpan = 2))
+    }
 }
