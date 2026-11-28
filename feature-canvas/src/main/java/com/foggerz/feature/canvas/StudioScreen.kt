@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -53,7 +54,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -374,6 +374,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
         SidePanel(state = state, onChanged = { canvasView?.requestRender() })
     }
+
+    // Gemini shine intro: plays at entry and again on every project open
+    // (the trigger is the project itself, replaced by replaceProject on load).
+    GeminiShineIntro(trigger = state.project)
 
     // Forward Activity lifecycle to the GL view so it can pause/resume rendering and back
     // up artwork before the EGL context may be destroyed.
@@ -772,7 +776,7 @@ private fun TimelineBar(state: StudioState, onPlayToggle: () -> Unit, onFrame: (
  * a drawing moves that cel to wherever you release (via the pure [TimelineDrag] math).
  */
 @Composable
-private fun FrameStrip(
+private fun RowScope.FrameStrip(
     state: StudioState,
     onFrame: (Int) -> Unit,
     onMoved: () -> Unit,
@@ -1097,11 +1101,3 @@ private fun ExportDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
-
-/** Simple tap handler used for palette swatches and layer rows. */
-private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
-    this.clickable(
-        interactionSource = MutableInteractionSource(),
-        indication = null,
-        onClick = onClick,
-    )
