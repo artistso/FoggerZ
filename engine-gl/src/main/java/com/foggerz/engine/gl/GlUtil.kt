@@ -8,7 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-private const val TAG = "InkFrameGL"
+private const val TAG = "FoggerzGL"
 
 /** Allocates a native-order float buffer and fills it. */
 fun floatBuffer(data: FloatArray): FloatBuffer =

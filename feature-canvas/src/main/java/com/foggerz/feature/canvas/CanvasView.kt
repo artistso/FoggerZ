@@ -151,7 +151,7 @@ class CanvasView(
     }
 
     /**
-     * Saves [project] (document + cel pixels) to [file] as an `.inkframe` package. The
+     * Saves [project] (document + cel pixels) to [file] as an `.foggerz` package. The
      * pixel read-back happens on the GL thread; [onResult] is invoked there with success
      * or the thrown error. The caller should marshal UI updates back to the main thread.
      */
@@ -168,7 +168,7 @@ class CanvasView(
     }
 
     /**
-     * Loads an `.inkframe` package from [file], restoring cel pixels onto fresh GPU
+     * Loads an `.foggerz` package from [file], restoring cel pixels onto fresh GPU
      * surfaces. Returns the decoded [Project] via [onResult] (on the GL thread). The
      * engine's existing surfaces and undo history are discarded first.
      */

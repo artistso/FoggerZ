@@ -3,7 +3,7 @@ package com.foggerz.core.model
 import java.util.UUID
 
 /**
- * Root document model for an InkFrame project. Mirrors the conceptual hierarchy of a
+ * Root document model for a Foggerz project. Mirrors the conceptual hierarchy of a
  * traditional 2D bitmap animation suite:
  *
  *   Project

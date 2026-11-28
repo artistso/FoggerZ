@@ -15,7 +15,7 @@ import com.foggerz.core.common.parseJson
  * Serializes a [Project] document (the structural model only — no pixels) to and from
  * JSON. Pixel data for each [Cel] is stored separately as a PNG named by its surfaceId;
  * the JSON references that id. This keeps the document human-readable and the binary
- * payload out-of-band, exactly how the `.inkframe` package is laid out.
+ * payload out-of-band, exactly how the `.foggerz` package is laid out.
  *
  * Pure Kotlin — fully unit-testable on the JVM.
  */
@@ -32,7 +32,7 @@ object ProjectCodec {
     // ---- Encode --------------------------------------------------------------
 
     fun encode(p: Project): JsonValue = JsonValue.obj(
-        "format" to JsonValue.of("inkframe-project"),
+        "format" to JsonValue.of("foggerz-project"),
         "version" to JsonValue.of(FORMAT_VERSION),
         "id" to JsonValue.of(p.id),
         "name" to JsonValue.of(p.name),

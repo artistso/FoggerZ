@@ -11,11 +11,11 @@ plugins {
 // Base marketing version. The integer versionCode that Play requires to increase on
 // every upload is derived automatically: in CI it uses the build/run number (offset by
 // a base so it always climbs), and locally it stays at 1 for convenience. Override the
-// CI number with INKFRAME_VERSION_CODE if you ever need an explicit value.
+// CI number with FOGGERZ_VERSION_CODE if you ever need an explicit value.
 val baseVersionName = "0.1.0"
 val versionCodeBase = 1            // bump only for intentional baseline resets
 val resolvedVersionCode: Int = run {
-    System.getenv("INKFRAME_VERSION_CODE")?.toIntOrNull()?.let { return@run it }
+    System.getenv("FOGGERZ_VERSION_CODE")?.toIntOrNull()?.let { return@run it }
     val ci = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     if (ci != null) versionCodeBase + ci else versionCodeBase
 }
@@ -24,8 +24,8 @@ val resolvedVersionCode: Int = run {
 // Credentials come from one of two places, in priority order:
 //   1. A local `keystore.properties` (git-ignored) next to the project root.
 //   2. Environment variables (used by CI):
-//        INKFRAME_KEYSTORE       absolute path to the .jks
-//        INKFRAME_KEYSTORE_PASSWORD, INKFRAME_KEY_ALIAS, INKFRAME_KEY_PASSWORD
+//        FOGGERZ_KEYSTORE       absolute path to the .jks
+//        FOGGERZ_KEYSTORE_PASSWORD, FOGGERZ_KEY_ALIAS, FOGGERZ_KEY_PASSWORD
 // If neither is configured, release builds fall back to the debug signing key so
 // they still assemble (handy for unsigned CI artifacts / local smoke tests).
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -36,7 +36,7 @@ val keystoreProps = Properties().apply {
 fun signingValue(propKey: String, envKey: String): String? =
     (keystoreProps.getProperty(propKey) ?: System.getenv(envKey))?.takeIf { it.isNotBlank() }
 
-val releaseStorePath = signingValue("storeFile", "INKFRAME_KEYSTORE")
+val releaseStorePath = signingValue("storeFile", "FOGGERZ_KEYSTORE")
 val hasReleaseSigning = releaseStorePath != null
 
 android {
@@ -56,9 +56,9 @@ android {
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseStorePath!!)
-                storePassword = signingValue("storePassword", "INKFRAME_KEYSTORE_PASSWORD")
-                keyAlias = signingValue("keyAlias", "INKFRAME_KEY_ALIAS")
-                keyPassword = signingValue("keyPassword", "INKFRAME_KEY_PASSWORD")
+                storePassword = signingValue("storePassword", "FOGGERZ_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "FOGGERZ_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "FOGGERZ_KEY_PASSWORD")
             }
         }
     }

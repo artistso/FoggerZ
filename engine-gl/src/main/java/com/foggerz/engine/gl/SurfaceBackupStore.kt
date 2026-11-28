@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  * artwork into a freshly-created [PaintEngine] after the context is recreated.
  *
  * It is also a lightweight in-memory autosave: backing up here is far cheaper than
- * writing a full `.inkframe` package, yet enough to restore an in-progress session.
+ * writing a full `.foggerz` package, yet enough to restore an in-progress session.
  */
 class SurfaceBackupStore {
 

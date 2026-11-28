@@ -7,7 +7,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * Reads and writes the `.inkframe` project package: a ZIP archive laid out as
+ * Reads and writes the `.foggerz` project package: a ZIP archive laid out as
  *
  * ```
  *   document.json          structural model (ProjectCodec JSON)
@@ -23,7 +23,7 @@ object ProjectPackage {
 
     const val DOCUMENT_ENTRY = "document.json"
     const val CELS_DIR = "cels/"
-    const val EXTENSION = "inkframe"
+    const val EXTENSION = "foggerz"
 
     /** Bridges cel surface ids to/from encoded image bytes (PNG). */
     interface CelImageIO {

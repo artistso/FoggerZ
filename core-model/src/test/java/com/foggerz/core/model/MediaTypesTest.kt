@@ -58,7 +58,7 @@ class MediaTypesTest {
     @Test
     fun extensionOf_parsesCommonCases() {
         assertEquals("mp4", MediaTypes.extensionOf("movie.mp4"))
-        assertEquals("inkframe", MediaTypes.extensionOf("My Project.inkframe"))
+        assertEquals("foggerz", MediaTypes.extensionOf("My Project.foggerz"))
         assertEquals("gz", MediaTypes.extensionOf("archive.tar.gz"))
         assertNull(MediaTypes.extensionOf("noextension"))
         assertNull(MediaTypes.extensionOf("trailingdot."))

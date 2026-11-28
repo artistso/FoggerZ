@@ -1,7 +1,7 @@
 package com.foggerz.core.model
 
 /**
- * Pure metadata describing the document/media kinds InkFrame reads and writes, plus the
+ * Pure metadata describing the document/media kinds Foggerz reads and writes, plus the
  * MIME types, file extensions and suggested file names the Storage Access Framework needs.
  *
  * Keeping this in pure Kotlin (no Android `Uri`/`Intent`) means the routing logic —
@@ -11,7 +11,7 @@ package com.foggerz.core.model
  */
 object MediaTypes {
 
-    /** Every kind of file InkFrame can hand to / receive from the system file picker. */
+    /** Every kind of file Foggerz can hand to / receive from the system file picker. */
     enum class DocumentKind(
         val mimeType: String,
         val extension: String,
@@ -25,7 +25,7 @@ object MediaTypes {
 
     /**
      * MIME types accepted when *opening* a project. Some pickers/providers report a
-     * `.inkframe` zip as octet-stream, so we accept that too and validate on read.
+     * `.foggerz` zip as octet-stream, so we accept that too and validate on read.
      */
     val PROJECT_OPEN_MIME_TYPES: Array<String> =
         arrayOf("application/zip", "application/octet-stream", "*/*")
@@ -53,7 +53,7 @@ object MediaTypes {
         return displayName.substring(dot + 1).lowercase()
     }
 
-    /** True if [displayName] looks like an InkFrame project by extension. */
+    /** True if [displayName] looks like a Foggerz project by extension. */
     fun isProjectFileName(displayName: String): Boolean =
         extensionOf(displayName) == ProjectPackage.EXTENSION
 }

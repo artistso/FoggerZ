@@ -69,7 +69,7 @@ fun SidePanel(state: StudioState, onChanged: () -> Unit) {
         val active = state.activeLayer
         LabeledSlider(
             label = "Layer opacity", value = active.opacity, range = 0f..1f,
-            valueText = inkFramePercent(active.opacity),
+            valueText = foggerzPercent(active.opacity),
         ) { v -> state.setLayerOpacity(active.id, v); onChanged() }
         
         // Color Palette
@@ -143,7 +143,7 @@ fun LayerRow(
     }
 }
 
-fun inkFramePercent(v: Float): String = "${(v * 100f).toInt()}%"
+fun foggerzPercent(v: Float): String = "${(v * 100f).toInt()}%"
 
 // ─── Brush Rail ─────────────────────────────────────────────────────────────
 

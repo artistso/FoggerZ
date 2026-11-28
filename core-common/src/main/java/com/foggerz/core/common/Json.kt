@@ -3,7 +3,7 @@ package com.foggerz.core.common
 /**
  * A tiny, dependency-free JSON model + parser + writer.
  *
- * InkFrame's document format is small and well-defined, so rather than pull in a
+ * Foggerz's document format is small and well-defined, so rather than pull in a
  * serialization library we use this self-contained codec. It supports objects, arrays,
  * strings (with standard escapes + \uXXXX), numbers, booleans and null — enough for the
  * project document — and is fully unit-tested on the plain JVM.
