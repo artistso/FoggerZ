@@ -1,13 +1,12 @@
-# InkFrame Studio
+# foggerz
 
-A GPU-accelerated 2D bitmap **animation studio for Android**, built in partnership between **artistso** and **Arena AI**.
+A GPU-accelerated 2D bitmap **animation studio for Android**, built in partnership between **artistso** **Arena AI** **Meta**.
 
 > **Status:** Active development. High-precision rendering, Fibonacci-based UI, and Vector-hybrid engine.
 
 ---
 
-## 🎨 Our Philosophy
-InkFrame is designed for the perfectionist. We leverage OpenGL ES 3.0 for buttery-smooth performance and unique "Donut" transparency UI elements to keep you focused on your art.
+## 🎨 Our Philosophy for the perfectionist. We leverage OpenGL ES 3.0 for buttery-smooth performance and unique "Donut" transparency UI elements to keep you focused on your art.
 
 ### 🛡️ Privacy & Ethics
 - **No Subscriptions.**
