@@ -1,11 +1,11 @@
-# Releasing InkFrame Studio to Google Play
+# Releasing Foggerz Studio to Google Play
 
 A copy-paste checklist for shipping. Two phases: a **one-time setup**, then a fast
 **repeat loop** for every update. App identity for reference:
 
 | | |
 |---|---|
-| Application ID | `com.inkframe.studio` |
+| Application ID | `com.foggerz.studio` |
 | Min / Target SDK | 26 (Android 8.0) / 34 |
 | Upload format | **`.aab`** (App Bundle) — `.apk` is for sideload testing only |
 | Marketing version | `versionName` in `app/build.gradle.kts` (e.g. `0.1.0`) |
@@ -18,8 +18,8 @@ A copy-paste checklist for shipping. Two phases: a **one-time setup**, then a fa
 ### 1. Create your upload keystore (do this once, then guard it)
 
 ```bash
-keytool -genkey -v -keystore inkframe-release.jks -keyalg RSA -keysize 2048 \
-        -validity 10000 -alias inkframe
+keytool -genkey -v -keystore foggerz-release.jks -keyalg RSA -keysize 2048 \
+        -validity 10000 -alias foggerz
 ```
 
 - [ ] Keystore created
@@ -29,7 +29,7 @@ keytool -genkey -v -keystore inkframe-release.jks -keyalg RSA -keysize 2048 \
 ### 2. Create the app in Play Console
 
 - [ ] <https://play.google.com/console> → **Create app**
-- [ ] Name: *InkFrame Studio* · Type: **App** · Free/Paid · accept declarations
+- [ ] Name: *Foggerz Studio* · Type: **App** · Free/Paid · accept declarations
 - [ ] Complete the initial **Dashboard** setup tasks Google lists (privacy policy,
       data safety, content rating, target audience, store listing). These are required
       before any public track, but **Internal testing** needs only a few.
@@ -61,9 +61,9 @@ GitHub → repo **Settings ▸ Secrets and variables ▸ Actions ▸ New reposit
 
 | Secret | How to produce it |
 |---|---|
-| `KEYSTORE_BASE64` | `base64 -w0 inkframe-release.jks` (whole file) — macOS: `base64 -i inkframe-release.jks \| tr -d '\n'` |
+| `KEYSTORE_BASE64` | `base64 -w0 foggerz-release.jks` (whole file) — macOS: `base64 -i foggerz-release.jks \| tr -d '\n'` |
 | `KEYSTORE_PASSWORD` | your keystore password |
-| `KEY_ALIAS` | `inkframe` (from step 1) |
+| `KEY_ALIAS` | `foggerz` (from step 1) |
 | `KEY_PASSWORD` | your key password |
 | `PLAY_SERVICE_ACCOUNT_JSON` | full JSON of a Play service account (below) |
 
@@ -120,7 +120,7 @@ minutes. Iterate as fast as you like.
 PLAY_TRACK=alpha ./gradlew :app:publishReleaseBundle
 
 # Force a specific versionCode (normally unnecessary):
-INKFRAME_VERSION_CODE=120 ./gradlew :app:bundleRelease
+FOGGERZ_VERSION_CODE=120 ./gradlew :app:bundleRelease
 ```
 
 ---
@@ -129,7 +129,7 @@ INKFRAME_VERSION_CODE=120 ./gradlew :app:bundleRelease
 
 | Symptom | Cause / fix |
 |---|---|
-| Play rejects upload: *“Version code N already used”* | Re-running CI reuses a run number rarely; just push a new tag, or set `INKFRAME_VERSION_CODE` higher. |
+| Play rejects upload: *“Version code N already used”* | Re-running CI reuses a run number rarely; just push a new tag, or set `FOGGERZ_VERSION_CODE` higher. |
 | CI publish step skipped | `PLAY_SERVICE_ACCOUNT_JSON` secret not set (build/Release still succeed). |
 | `The caller does not have permission` | Service account missing **Release to testing tracks** in API access. |
 | `APK signed with the wrong key` | First manual upload chose a different key than CI; align on the Play App Signing upload key. |

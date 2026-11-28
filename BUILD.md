@@ -1,4 +1,4 @@
-# Building InkFrame Studio → APK
+# Building Foggerz Studio → APK
 
 This project is a complete, self-contained Android app. **No special/manual dependencies
 are needed** — everything beyond AndroidX + Jetpack Compose (JSON, GIF, YUV, etc.) was
@@ -38,14 +38,14 @@ The repo ships two workflows in `.github/workflows/`:
 
 1. Push the project to GitHub (see README/below).
 2. Open the **Actions** tab → wait for the *Android CI* run to finish (green check).
-3. Open the run → **Artifacts** → download **`inkframe-debug-apk`** → unzip → sideload
+3. Open the run → **Artifacts** → download **`foggerz-debug-apk`** → unzip → sideload
    `app-debug.apk` onto your device.
 
 Or cut a versioned release that anyone can download:
 
 ```bash
 git tag v0.1.0
-git push origin v0.1.0      # release.yml publishes InkFrame-v0.1.0.apk to Releases
+git push origin v0.1.0      # release.yml publishes Foggerz-v0.1.0.apk to Releases
 ```
 
 The CI runners already have the Android SDK + JDK 17, so this path needs nothing on your
@@ -55,7 +55,7 @@ machine but git.
 
 ## Option A — Android Studio (easiest to *develop*)
 
-1. **Open** Android Studio → *File ▸ Open* → select the `InkFrame/` folder.
+1. **Open** Android Studio → *File ▸ Open* → select the `Foggerz/` folder.
 2. Studio will sync Gradle and offer to install any missing SDK bits (API 34,
    Build-Tools) — accept. First sync downloads AndroidX/Compose (a few minutes).
 3. Plug in a device (USB debugging on) or start an emulator (API 26+).
@@ -104,8 +104,8 @@ signing if neither is set.
 the app):
 
 ```bash
-keytool -genkey -v -keystore inkframe-release.jks -keyalg RSA -keysize 2048 \
-        -validity 10000 -alias inkframe
+keytool -genkey -v -keystore foggerz-release.jks -keyalg RSA -keysize 2048 \
+        -validity 10000 -alias foggerz
 ```
 
 **2. Local signed build** — copy the template and fill it in:
@@ -124,9 +124,9 @@ cp keystore.properties.example keystore.properties   # then edit the values
 
 | Secret | Value |
 |---|---|
-| `KEYSTORE_BASE64` | `base64 -w0 inkframe-release.jks` (the whole file, base64) |
+| `KEYSTORE_BASE64` | `base64 -w0 foggerz-release.jks` (the whole file, base64) |
 | `KEYSTORE_PASSWORD` | keystore password |
-| `KEY_ALIAS` | e.g. `inkframe` |
+| `KEY_ALIAS` | e.g. `foggerz` |
 | `KEY_PASSWORD` | key password |
 
 ```bash
@@ -145,7 +145,7 @@ You no longer hand-edit `versionCode`. It's derived in `app/build.gradle.kts`:
 - **In CI**, it's `versionCodeBase + GITHUB_RUN_NUMBER`, so every CI build climbs and Play
   never rejects a duplicate.
 - **Locally**, it stays at the base (1) for convenience.
-- **Override** anytime with `INKFRAME_VERSION_CODE=42 ./gradlew :app:bundleRelease`.
+- **Override** anytime with `FOGGERZ_VERSION_CODE=42 ./gradlew :app:bundleRelease`.
 
 `versionName` (the human "0.1.0") still lives in `app/build.gradle.kts` — bump it for
 meaningful releases.
