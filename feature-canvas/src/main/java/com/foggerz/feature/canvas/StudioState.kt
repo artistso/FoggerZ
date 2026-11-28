@@ -1,389 +1,489 @@
 package com.foggerz.feature.canvas
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import com.foggerz.core.common.ViewportTransform
 import com.foggerz.core.model.BlendMode
 import com.foggerz.core.model.Brush
+import com.foggerz.core.model.BrushAdjustments
 import com.foggerz.core.model.CanvasSpec
 import com.foggerz.core.model.Cel
 import com.foggerz.core.model.DefaultBrushes
+import com.foggerz.core.model.ExportPlanner
 import com.foggerz.core.model.Layer
 import com.foggerz.core.model.LayerOps
-import com.foggerz.core.model.PlaybackOps
-import com.foggerz.core.model.OnionGhost
 import com.foggerz.core.model.OnionSkinPlanner
 import com.foggerz.core.model.OnionSkinSettings
+import com.foggerz.core.model.PlaybackOps
 import com.foggerz.core.model.Project
+import com.foggerz.core.model.ProjectPackage
 import com.foggerz.core.model.RecentColors
 import com.foggerz.core.model.RgbaColor
 import com.foggerz.core.model.Scene
 import com.foggerz.core.model.TimelineOps
-import com.foggerz.engine.gl.PaintEngine
+import com.foggerz.engine.gl.LayerDrawSpec
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Observable studio state. Holds the document [Project] plus the current editing
- * context (active scene/layer/frame, brush, color, playback state). The Compose UI
- * reads from here; the canvas writes pixels via the engine and only updates model
- * structure (which cel exists) through this class.
+ * Observable studio state bridging Jetpack Compose UI and the GL [CanvasView].
  */
-class StudioState : ViewModel() {
+class StudioState(
+    initialProject: Project = createDefaultProject(),
+) {
+    private val nextSurfaceId = AtomicLong(10L)
 
-    var project by mutableStateOf(newProject())
+    var project: Project by mutableStateOf(initialProject)
         private set
 
-    var activeLayerId by mutableStateOf(project.activeScene!!.layers.first().id)
-    var currentFrame by mutableStateOf(0)
+    var activeLayerId: String by mutableStateOf(
+        initialProject.activeScene?.layers?.lastOrNull()?.id ?: "",
+    )
         private set
-    var brush by mutableStateOf<Brush>(DefaultBrushes.ink)
-    var color by mutableStateOf(RgbaColor.BLACK)
-    /** Most-recently-used colours for the picker's "recent" row. */
-    var recentColors by mutableStateOf(RecentColors.empty())
-        private set
-    /** Whether the colour picker dialog is open. */
-    var showColorPicker by mutableStateOf(false)
-    /** Whether the eyedropper tool is armed (next canvas tap samples a colour). */
-    var eyedropperActive by mutableStateOf(false)
-    /** Whether the bucket/fill tool is armed (next canvas tap flood-fills). */
-    var fillActive by mutableStateOf(false)
-    /** Whether the brush settings panel is open. */
-    var showBrushSettings by mutableStateOf(false)
-    /** Id of the layer currently being renamed (shows the rename dialog), or null. */
-    var renamingLayerId by mutableStateOf<String?>(null)
 
-    /**
-     * Sets the active colour and records the *previous* colour in recents, so the recent
-     * row fills with colours the artist has actually committed to (not every intermediate
-     * value dragged through on a slider). Call when a colour is confirmed/selected.
-     */
-    fun commitColor(newColor: RgbaColor) {
-        if (newColor.toArgb() != color.toArgb()) {
-            recentColors = recentColors.add(color)
+    var currentFrame: Int by mutableIntStateOf(0)
+        private set
+
+    var isPlaying: Boolean by mutableStateOf(false)
+    var brush: Brush by mutableStateOf(DefaultBrushes.ink)
+    var color: RgbaColor by mutableStateOf(RgbaColor.BLACK)
+    var recentColors: RecentColors by mutableStateOf(
+        RecentColors.of(initialProject.colorPalette.take(6)),
+    )
+        private set
+
+    var onionSkin: OnionSkinSettings by mutableStateOf(OnionSkinSettings())
+    var showChecker: Boolean by mutableStateOf(true)
+    var viewport: ViewportTransform by mutableStateOf(ViewportTransform.IDENTITY)
+
+    // Tool modes (one-shot when armed)
+    var eyedropperActive: Boolean by mutableStateOf(false)
+    var fillActive: Boolean by mutableStateOf(false)
+
+    // Dialog / panel visibility
+    var showBrushSettings: Boolean by mutableStateOf(false)
+    var showOnionSettings: Boolean by mutableStateOf(false)
+    var showColorPicker: Boolean by mutableStateOf(false)
+    var showSidePanel: Boolean by mutableStateOf(true)
+
+    // History state reported from GL engine
+    var canUndo: Boolean by mutableStateOf(false)
+    var canRedo: Boolean by mutableStateOf(false)
+
+    // Cel clipboard
+    var clipboardCel: Cel? by mutableStateOf(null)
+        private set
+
+    // Status message banner
+    var statusMessage: String? by mutableStateOf(null)
+
+    // Callback wired to CanvasView to clone a GPU surface when duplicating/pasting cels
+    var onCloneSurface: ((srcId: Long, dstId: Long) -> Unit)? = null
+    var onClearSurface: ((surfaceId: Long) -> Unit)? = null
+    var onRequestRender: (() -> Unit)? = null
+
+    init {
+        advanceSurfaceCounterPast(initialProject)
+    }
+
+    val activeScene: Scene
+        get() = project.activeScene ?: project.scenes.first()
+
+    val activeLayer: Layer?
+        get() = activeScene.layerById(activeLayerId) ?: activeScene.layers.lastOrNull()
+
+    val fps: Int
+        get() = project.canvas.fps
+
+    val frameDurationMs: Long
+        get() = PlaybackOps.frameDurationMs(fps)
+
+    val hasCelAtCurrentFrame: Boolean
+        get() = activeLayer?.let { TimelineOps.explicitCel(it, currentFrame) != null } == true
+
+    val canPaste: Boolean
+        get() = clipboardCel != null
+
+    fun mintSurfaceId(): Long = nextSurfaceId.incrementAndGet()
+
+    private fun advanceSurfaceCounterPast(p: Project) {
+        val maxId = ProjectPackage.referencedSurfaceIds(p).maxOrNull() ?: 0L
+        while (true) {
+            val cur = nextSurfaceId.get()
+            if (cur > maxId) break
+            if (nextSurfaceId.compareAndSet(cur, maxId + 1)) break
         }
-        color = newColor
-    }
-    /** Multi-frame onion-skin configuration (range, falloff, tints). */
-    var onionSkin by mutableStateOf(OnionSkinSettings())
-    /** Whether the onion-skin settings panel is open. */
-    var showOnionSettings by mutableStateOf(false)
-    var isPlaying by mutableStateOf(false)
-        private set
-    var showChecker by mutableStateOf(true)
-
-    // Mirror the engine's history availability for the toolbar buttons.
-    var canUndo by mutableStateOf(false)
-        private set
-    var canRedo by mutableStateOf(false)
-        private set
-
-    // Persistence status surfaced to the UI (e.g. a snackbar / title suffix).
-    var statusMessage by mutableStateOf<String?>(null)
-    var isBusy by mutableStateOf(false)
-        private set
-
-    /** Current viewport zoom as a percentage, shown in the toolbar. */
-    var zoomPercent by mutableStateOf(100)
-        private set
-
-    fun setZoom(scale: Float) { zoomPercent = (scale * 100f).toInt().coerceAtLeast(1) }
-
-    val scene: Scene get() = project.activeScene!!
-    val activeLayer: Layer get() = scene.layerById(activeLayerId) ?: scene.layers.first()
-
-    // --- Engine wiring -------------------------------------------------------
-
-    private val surfaceIds = AtomicLong(1L)
-    @Volatile private var engine: PaintEngine? = null
-
-    /** Posted by the engine (GL thread) so the UI can refresh on the main thread. */
-    var onUiInvalidate: (() -> Unit)? = null
-
-    /**
-     * Called from the renderer once the GL context/engine exists. Hooks the engine's
-     * history callback so the undo/redo button enabled-state stays in sync. The callback
-     * fires on the GL thread, so we marshal the snapshot of flags and let the host repost
-     * to the main thread via [onUiInvalidate].
-     */
-    fun bindEngine(e: PaintEngine) {
-        engine = e
-        e.onHistoryChanged = {
-            canUndo = e.canUndo
-            canRedo = e.canRedo
-            onUiInvalidate?.invoke()
-        }
     }
 
-    /**
-     * Returns the surface id for the active cel at the current frame, minting a new id
-     * (and recording the cel in the model) if none exists yet. The GPU surface itself is
-     * created lazily on the GL thread on first draw.
-     */
-    fun ensureActiveCel(): Long {
-        val layer = activeLayer
-        val existing = layer.cels[currentFrame]
-        if (existing != null) return existing.surfaceId
-        val sid = surfaceIds.getAndIncrement()
-        updateLayer(layer.id) { it.copy(cels = it.cels + (currentFrame to Cel(surfaceId = sid))) }
-        return sid
-    }
+    // ---- Project replacement ------------------------------------------------
 
-    /**
-     * Builds the bottom-to-top composite for the current frame, including onion-skin
-     * ghosts of the active layer's previous/next cels at reduced opacity.
-     */
-    /**
-     * Builds the flattened bottom-to-top draw list for an arbitrary [frame], honouring
-     * layer visibility, opacity, blend mode and frame-holds — but WITHOUT onion skinning.
-     * Used by the export pipeline to render any timeline frame independent of the current
-     * editing frame.
-     */
-    fun buildExportDrawList(frame: Int): List<PaintEngine.LayerDrawSpec> {
-        val specs = ArrayList<PaintEngine.LayerDrawSpec>()
-        for (layer in scene.layers) {
-            if (!layer.visible) continue
-            val cel = layer.celAt(frame) ?: continue
-            specs += PaintEngine.LayerDrawSpec(cel.surfaceId, layer.opacity, layer.blendMode.ordinal)
-        }
-        return specs
-    }
-
-    fun buildDrawList(): List<PaintEngine.LayerDrawSpec> {
-        val specs = ArrayList<PaintEngine.LayerDrawSpec>()
-        for (layer in scene.layers) {
-            if (!layer.visible) continue
-            // Onion-skin ghosts (only for the active layer), composited below its drawing.
-            if (layer.id == activeLayerId) {
-                val ghosts = OnionSkinPlanner.plan(currentFrame, onionSkin) { frame ->
-                    layer.cels[frame]?.surfaceId
-                }
-                for (g in ghosts) specs += g.toSpec(layer.opacity, layer.blendMode.ordinal)
-            }
-            val cel = layer.celAt(currentFrame) ?: continue
-            specs += PaintEngine.LayerDrawSpec(cel.surfaceId, layer.opacity, layer.blendMode.ordinal)
-        }
-        return specs
-    }
-
-    private fun OnionGhost.toSpec(layerOpacity: Float, blendOrdinal: Int) =
-        PaintEngine.LayerDrawSpec(
-            surfaceId = surfaceId,
-            opacity = (opacity * layerOpacity).coerceIn(0f, 1f),
-            blendOrdinal = blendOrdinal,
-            tintR = tint.r, tintG = tint.g, tintB = tint.b,
-            tintStrength = tintStrength,
-        )
-
-    fun setBusy(busy: Boolean) { isBusy = busy }
-
-    /**
-     * Replaces the in-memory document after a successful load. Resets the editing context
-     * to the loaded project's first scene/layer/frame and advances the surface-id counter
-     * past every id used by the document so newly drawn cels never collide.
-     */
     fun replaceProject(loaded: Project) {
-        project = loaded
-        val firstScene = loaded.activeScene ?: loaded.scenes.firstOrNull()
-        activeLayerId = firstScene?.layers?.firstOrNull()?.id ?: activeLayerId
-        currentFrame = 0
-        val maxId = loaded.scenes
-            .flatMap { it.layers }
-            .flatMap { it.cels.values }
-            .maxOfOrNull { it.surfaceId } ?: 0L
-        surfaceIds.set(maxId + 1)
         isPlaying = false
+        advanceSurfaceCounterPast(loaded)
+        project = loaded
+        val scene = loaded.activeScene ?: loaded.scenes.first()
+        activeLayerId = scene.layers.lastOrNull()?.id ?: ""
+        currentFrame = 0
+        clipboardCel = null
+        requestRender()
     }
 
-    fun setFrame(frame: Int) {
-        currentFrame = frame.coerceIn(0, scene.frameCount - 1)
+    // ---- Brush & Colour -----------------------------------------------------
+
+    fun selectBrush(selected: Brush) {
+        eyedropperActive = false
+        fillActive = false
+        if (brush.id == selected.id) {
+            showBrushSettings = !showBrushSettings
+        } else {
+            brush = selected
+        }
     }
 
-    fun togglePlay() { isPlaying = !isPlaying }
-    fun stop() { isPlaying = false }
-
-    /** Milliseconds per frame at the project frame rate (drives the playback loop). */
-    val frameDurationMs: Long get() = PlaybackOps.frameDurationMs(project.canvas.fps)
-
-    fun advancePlayback() {
-        val (next, stillPlaying) = PlaybackOps.nextFrame(currentFrame, scene.playbackRange, scene.loop)
-        currentFrame = next
-        if (!stillPlaying) isPlaying = false
-    }
-
-    // --- Playback range (in/out points), FPS, loop ---------------------------
-
-    /** Sets the loop in-point to the current frame (pushes the out-point if needed). */
-    fun setInPointToCurrent() = updateScene {
-        it.copy(playbackRange = PlaybackOps.setInPoint(it.playbackRange, currentFrame, it.frameCount))
-    }
-
-    /** Sets the loop out-point to the current frame (pulls the in-point if needed). */
-    fun setOutPointToCurrent() = updateScene {
-        it.copy(playbackRange = PlaybackOps.setOutPoint(it.playbackRange, currentFrame, it.frameCount))
-    }
-
-    /** Resets the playback range to the whole timeline. */
-    fun clearPlaybackRange() = updateScene {
-        it.copy(playbackRange = PlaybackOps.fullRange(it.frameCount))
-    }
-
-    fun toggleLoop() = updateScene { it.copy(loop = !it.loop) }
-
-    /** Changes the project frame rate (clamped to the supported range). */
-    fun setFps(fps: Int) {
-        project = project.copy(
-            canvas = project.canvas.copy(fps = PlaybackOps.clampFps(fps)),
-            modifiedAtEpochMs = System.currentTimeMillis(),
-        )
-    }
-
-    fun addLayer(name: String = "Layer ${scene.layers.size + 1}") {
-        val layer = Layer(name = name)
-        updateScene { it.copy(layers = it.layers + layer) }
-        activeLayerId = layer.id
-    }
-
-    // --- Layer management ----------------------------------------------------
-
-    /** Moves a layer one step toward the top of the stack (composited later/over). */
-    fun moveLayerUp(id: String) = updateScene { LayerOps.moveUp(it, id) }
-
-    /** Moves a layer one step toward the bottom of the stack. */
-    fun moveLayerDown(id: String) = updateScene { LayerOps.moveDown(it, id) }
-
-    fun renameLayer(id: String, name: String) = updateScene { LayerOps.rename(it, id, name) }
-
-    fun toggleLayerVisible(id: String) = updateScene { LayerOps.toggleVisible(it, id) }
-
-    fun toggleLayerLocked(id: String) = updateScene { LayerOps.toggleLocked(it, id) }
-
-    fun setLayerOpacity(id: String, opacity: Float) = updateScene { LayerOps.setOpacity(it, id, opacity) }
-
-    fun setLayerBlendMode(id: String, mode: BlendMode) = updateScene { LayerOps.setBlendMode(it, id, mode) }
-
-    /**
-     * Deletes a layer, keeping at least one in the scene and re-selecting a sensible
-     * active layer if the deleted one was active.
-     */
-    fun deleteLayer(id: String) {
-        val nextActive = LayerOps.activeAfterDelete(scene, id, activeLayerId)
-        updateScene { LayerOps.delete(it, id) }
-        activeLayerId = nextActive
-    }
-
-    /** Applies a validated edit to the current brush (from the settings panel). */
     fun updateBrush(transform: (Brush) -> Brush) {
         brush = transform(brush)
     }
 
-    // --- Timeline editing ----------------------------------------------------
+    fun resetBrushToDefault() {
+        brush = BrushAdjustments.resetToDefault(brush)
+    }
+
+    fun commitColor(newColor: RgbaColor) {
+        if (color.toArgb() != newColor.toArgb()) {
+            recentColors = recentColors.add(color)
+        }
+        color = newColor
+        recentColors = recentColors.add(newColor)
+    }
+
+    fun toggleEyedropper() {
+        val next = !eyedropperActive
+        eyedropperActive = next
+        if (next) fillActive = false
+    }
+
+    fun toggleFill() {
+        val next = !fillActive
+        fillActive = next
+        if (next) eyedropperActive = false
+    }
+
+    // ---- Active cel resolution for drawing ----------------------------------
 
     /**
-     * Posts GPU work to the engine on the GL thread. Used by duplicate/paste to clone a
-     * source surface into a fresh one. [requestRender] is supplied by the host so the
-     * canvas redraws once the clone lands.
+     * Ensures the active layer has an explicit [Cel] at [currentFrame] (creating one with
+     * a fresh surfaceId if needed) and returns its surfaceId, or `null` if the layer is
+     * hidden or locked.
      */
-    var postEngineWork: ((block: (PaintEngine) -> Unit) -> Unit)? = null
+    fun ensureEditableSurfaceForCurrentFrame(): Long? {
+        val layer = activeLayer ?: return null
+        if (!layer.visible || layer.locked) return null
+        val existing = TimelineOps.explicitCel(layer, currentFrame)
+        if (existing != null) return existing.surfaceId
 
-    /** A copied/cut cel kept for paste. The pixels stay on its [Cel.surfaceId]. */
-    var clipboardCel by mutableStateOf<Cel?>(null)
-        private set
-
-    val canPaste: Boolean get() = clipboardCel != null
-    val hasCelAtCurrentFrame: Boolean get() = activeLayer.cels.containsKey(currentFrame)
-
-    /** True if the active layer has an explicit (drawn) cel at [frame] — drag source test. */
-    fun hasCelAt(frame: Int): Boolean = activeLayer.cels.containsKey(frame)
-
-    /**
-     * Moves the active layer's explicit cel from [from] to [to] (drag-to-move on the
-     * timeline). The cel keeps its surfaceId — only its timeline position changes — so no
-     * GPU work is needed. Selects the destination frame afterwards. No-op if there's no
-     * cel at [from] or the indices are equal.
-     */
-    fun moveCel(from: Int, to: Int) {
-        if (from == to) return
-        if (!activeLayer.cels.containsKey(from)) return
-        val dest = to.coerceIn(0, scene.frameCount - 1)
-        updateLayer(activeLayerId) { TimelineOps.moveCel(it, from, dest) }
-        currentFrame = dest
+        val newSid = mintSurfaceId()
+        val newCel = Cel(surfaceId = newSid)
+        updateActiveLayer { TimelineOps.setCel(it, currentFrame, newCel) }
+        return newSid
     }
 
-    /** Clears the explicit cel at the current frame on the active layer. */
-    fun clearCelAtCurrentFrame() {
-        updateLayer(activeLayerId) { TimelineOps.clearCel(it, currentFrame) }
+    // ---- Draw list construction (live & export) -----------------------------
+
+    fun buildDrawList(frame: Int = currentFrame): List<LayerDrawSpec> {
+        val scene = activeScene
+        val specs = ArrayList<LayerDrawSpec>()
+
+        for (layer in scene.layers) {
+            if (!layer.visible || layer.opacity <= 0f) continue
+
+            // Onion skin ghosts sit immediately underneath the active layer's current cel
+            if (layer.id == activeLayer?.id && !isPlaying && onionSkin.enabled) {
+                val ghosts = OnionSkinPlanner.plan(
+                    currentFrame = frame,
+                    settings = onionSkin,
+                    surfaceAt = { f -> layer.cels[f]?.surfaceId },
+                )
+                for (g in ghosts) {
+                    specs += LayerDrawSpec(
+                        surfaceId = g.surfaceId,
+                        opacity = (g.opacity * layer.opacity).coerceIn(0f, 1f),
+                        blendMode = BlendMode.NORMAL,
+                        tint = g.tint,
+                        tintStrength = g.tintStrength,
+                    )
+                }
+            }
+
+            val cel = layer.celAt(frame) ?: continue
+            specs += LayerDrawSpec(
+                surfaceId = cel.surfaceId,
+                opacity = layer.opacity,
+                blendMode = layer.blendMode,
+            )
+        }
+        return specs
     }
 
-    /** Copies the current frame's explicit cel to the clipboard. */
-    fun copyCel() {
-        clipboardCel = TimelineOps.explicitCel(activeLayer, currentFrame)
+    fun buildExportDrawList(frame: Int): List<LayerDrawSpec> {
+        val scene = activeScene
+        val specs = ArrayList<LayerDrawSpec>()
+        for (layer in scene.layers) {
+            if (!layer.visible || layer.opacity <= 0f) continue
+            val cel = layer.celAt(frame) ?: continue
+            specs += LayerDrawSpec(
+                surfaceId = cel.surfaceId,
+                opacity = layer.opacity,
+                blendMode = layer.blendMode,
+            )
+        }
+        return specs
     }
 
-    /** Cut = copy then clear. */
-    fun cutCel() {
-        val cel = TimelineOps.explicitCel(activeLayer, currentFrame) ?: return
-        clipboardCel = cel
-        updateLayer(activeLayerId) { TimelineOps.clearCel(it, currentFrame) }
+    fun buildExportPlan(): ExportPlanner.ExportPlan =
+        ExportPlanner.plan(activeScene, project.canvas)
+
+    // ---- Timeline & Playback ------------------------------------------------
+
+    fun seekFrame(frame: Int) {
+        val clamped = frame.coerceIn(0, activeScene.frameCount - 1)
+        if (currentFrame != clamped) {
+            currentFrame = clamped
+            requestRender()
+        }
     }
 
-    /**
-     * Duplicates the current frame's cel onto the next frame as an independent drawing,
-     * cloning its pixels into a fresh surface, then advances to it.
-     */
-    fun duplicateCelToNextFrame() {
-        val src = TimelineOps.explicitCel(activeLayer, currentFrame) ?: return
-        val to = currentFrame + 1
-        val newId = surfaceIds.getAndIncrement()
-        // Ensure room on the timeline if duplicating past the end.
-        if (to >= scene.frameCount) updateScene { TimelineOps.insertFrames(it, scene.frameCount, to - scene.frameCount + 1) }
-        updateLayer(activeLayerId) { TimelineOps.duplicateCel(it, currentFrame, to, newId) }
-        postEngineWork?.invoke { engine -> engine.cloneSurface(src.surfaceId, newId) }
-        currentFrame = to
+    fun togglePlayback() {
+        isPlaying = !isPlaying
+        requestRender()
     }
 
-    /** Pastes the clipboard cel onto the current frame as an independent drawing. */
-    fun pasteCel() {
-        val clip = clipboardCel ?: return
-        val newId = surfaceIds.getAndIncrement()
-        updateLayer(activeLayerId) { TimelineOps.pasteCel(it, currentFrame, clip, newId) }
-        postEngineWork?.invoke { engine -> engine.cloneSurface(clip.surfaceId, newId) }
+    fun advancePlayback() {
+        val scene = activeScene
+        val (next, stillPlaying) = PlaybackOps.nextFrame(currentFrame, scene.playbackRange, scene.loop)
+        currentFrame = next
+        if (!stillPlaying) isPlaying = false
+        requestRender()
     }
 
-    /** Inserts a blank frame at the current position (shifts later cels right). */
-    fun insertFrame() {
-        updateScene { TimelineOps.insertFrames(it, currentFrame, 1) }
+    fun setInPointToCurrent() {
+        updateActiveScene { s ->
+            s.copy(playbackRange = PlaybackOps.setInPoint(s.playbackRange, currentFrame, s.frameCount))
+        }
     }
 
-    /** Removes the current frame across all layers (shifts later cels left). */
-    fun removeFrame() {
-        updateScene { TimelineOps.removeFrames(it, currentFrame, 1) }
-        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
+    fun setOutPointToCurrent() {
+        updateActiveScene { s ->
+            s.copy(playbackRange = PlaybackOps.setOutPoint(s.playbackRange, currentFrame, s.frameCount))
+        }
     }
 
-    /** Holds the current drawing [holdFrames] longer by inserting frames after it. */
-    fun extendExposure(holdFrames: Int = 1) {
-        updateScene { TimelineOps.extendExposure(it, currentFrame, holdFrames) }
+    fun toggleLoop() {
+        updateActiveScene { s -> s.copy(loop = !s.loop) }
     }
 
-    fun updateLayer(id: String, transform: (Layer) -> Layer) {
-        updateScene { sc -> sc.copy(layers = sc.layers.map { if (it.id == id) transform(it) else it }) }
-    }
-
-    private fun updateScene(transform: (Scene) -> Scene) {
+    fun setFps(newFps: Int) {
+        val clamped = PlaybackOps.clampFps(newFps)
         project = project.copy(
-            scenes = project.scenes.map { if (it.id == scene.id) transform(it) else it },
+            canvas = project.canvas.copy(fps = clamped),
             modifiedAtEpochMs = System.currentTimeMillis(),
         )
     }
 
-    private companion object {
-        fun newProject(): Project {
-            val layer = Layer(name = "Layer 1")
-            val scene = Scene(name = "Scene 1", frameCount = 24, layers = listOf(layer))
+    fun hasCelAt(frame: Int): Boolean =
+        activeLayer?.let { TimelineOps.explicitCel(it, frame) != null } == true
+
+    fun moveCel(fromFrame: Int, toFrame: Int) {
+        if (fromFrame == toFrame) return
+        updateActiveLayer { TimelineOps.moveCel(it, fromFrame, toFrame) }
+        currentFrame = toFrame.coerceIn(0, activeScene.frameCount - 1)
+        requestRender()
+    }
+
+    fun insertFrame() {
+        val at = currentFrame + 1
+        updateActiveScene { TimelineOps.insertFrames(it, at, 1) }
+        currentFrame = at.coerceIn(0, activeScene.frameCount - 1)
+        requestRender()
+    }
+
+    fun removeFrame() {
+        if (activeScene.frameCount <= 1) return
+        updateActiveScene { TimelineOps.removeFrames(it, currentFrame, 1) }
+        currentFrame = currentFrame.coerceIn(0, activeScene.frameCount - 1)
+        requestRender()
+    }
+
+    fun extendExposure() {
+        updateActiveScene { TimelineOps.extendExposure(it, currentFrame, 1) }
+        requestRender()
+    }
+
+    fun duplicateCelToNextFrame() {
+        val layer = activeLayer ?: return
+        val src = TimelineOps.explicitCel(layer, currentFrame) ?: return
+        val targetFrame = currentFrame + 1
+        if (targetFrame >= activeScene.frameCount) {
+            updateActiveScene { TimelineOps.insertFrames(it, targetFrame, 1) }
+        }
+        val dstSid = mintSurfaceId()
+        onCloneSurface?.invoke(src.surfaceId, dstSid)
+        updateActiveLayer { TimelineOps.duplicateCel(it, currentFrame, targetFrame, dstSid) }
+        currentFrame = targetFrame
+        requestRender()
+    }
+
+    fun copyCelAtCurrentFrame() {
+        val layer = activeLayer ?: return
+        val cel = TimelineOps.explicitCel(layer, currentFrame) ?: return
+        clipboardCel = cel
+        statusMessage = "Copied cel @ frame ${currentFrame + 1}"
+    }
+
+    fun cutCelAtCurrentFrame() {
+        val layer = activeLayer ?: return
+        val cel = TimelineOps.explicitCel(layer, currentFrame) ?: return
+        clipboardCel = cel
+        updateActiveLayer { TimelineOps.clearCel(it, currentFrame) }
+        requestRender()
+    }
+
+    fun pasteCelAtCurrentFrame() {
+        val clip = clipboardCel ?: return
+        val dstSid = mintSurfaceId()
+        onCloneSurface?.invoke(clip.surfaceId, dstSid)
+        updateActiveLayer { TimelineOps.pasteCel(it, currentFrame, clip, dstSid) }
+        requestRender()
+    }
+
+    fun clearCelAtCurrentFrame() {
+        val layer = activeLayer ?: return
+        val cel = TimelineOps.explicitCel(layer, currentFrame) ?: return
+        onClearSurface?.invoke(cel.surfaceId)
+        updateActiveLayer { TimelineOps.clearCel(it, currentFrame) }
+        requestRender()
+    }
+
+    // ---- Layer stack operations ---------------------------------------------
+
+    fun selectLayer(id: String) {
+        if (activeScene.layerById(id) != null) {
+            activeLayerId = id
+        }
+    }
+
+    fun addLayer() {
+        val nextNum = activeScene.layers.size + 1
+        val newLayer = Layer(
+            name = "Layer $nextNum",
+            cels = mapOf(0 to Cel(surfaceId = mintSurfaceId())),
+        )
+        updateActiveScene { s -> s.copy(layers = s.layers + newLayer) }
+        activeLayerId = newLayer.id
+        requestRender()
+    }
+
+    fun deleteLayer(id: String) {
+        val scene = activeScene
+        if (scene.layers.size <= 1) return
+        val nextActive = LayerOps.activeAfterDelete(scene, id, activeLayerId)
+        updateActiveScene { LayerOps.delete(it, id) }
+        activeLayerId = nextActive
+        requestRender()
+    }
+
+    fun moveLayerUp(id: String) {
+        updateActiveScene { LayerOps.moveUp(it, id) }
+        requestRender()
+    }
+
+    fun moveLayerDown(id: String) {
+        updateActiveScene { LayerOps.moveDown(it, id) }
+        requestRender()
+    }
+
+    fun renameLayer(id: String, newName: String) {
+        updateActiveScene { LayerOps.rename(it, id, newName) }
+    }
+
+    fun toggleLayerVisible(id: String) {
+        updateActiveScene { LayerOps.toggleVisible(it, id) }
+        requestRender()
+    }
+
+    fun toggleLayerLocked(id: String) {
+        updateActiveScene { LayerOps.toggleLocked(it, id) }
+    }
+
+    fun setLayerOpacity(id: String, opacity: Float) {
+        updateActiveScene { LayerOps.setOpacity(it, id, opacity) }
+        requestRender()
+    }
+
+    fun setLayerBlendMode(id: String, mode: BlendMode) {
+        updateActiveScene { LayerOps.setBlendMode(it, id, mode) }
+        requestRender()
+    }
+
+    // ---- Viewport navigation ------------------------------------------------
+
+    fun fitViewport(viewW: Float, viewH: Float) {
+        if (viewW <= 0f || viewH <= 0f) return
+        viewport = ViewportTransform.fit(
+            canvasW = project.canvas.widthPx.toFloat(),
+            canvasH = project.canvas.heightPx.toFloat(),
+            viewW = viewW,
+            viewH = viewH,
+        )
+        requestRender()
+    }
+
+    fun zoom100(viewW: Float, viewH: Float) {
+        val cx = (viewW - project.canvas.widthPx) * 0.5f
+        val cy = (viewH - project.canvas.heightPx) * 0.5f
+        viewport = ViewportTransform(1f, 0f, cx, cy)
+        requestRender()
+    }
+
+    fun requestRender() {
+        onRequestRender?.invoke()
+    }
+
+    // ---- Internal state helpers ---------------------------------------------
+
+    private fun updateActiveLayer(transform: (Layer) -> Layer) {
+        val lid = activeLayer?.id ?: return
+        updateActiveScene { s ->
+            s.copy(layers = s.layers.map { if (it.id == lid) transform(it) else it })
+        }
+    }
+
+    private fun updateActiveScene(transform: (Scene) -> Scene) {
+        val sid = activeScene.id
+        project = project.copy(
+            scenes = project.scenes.map { if (it.id == sid) transform(it) else it },
+            modifiedAtEpochMs = System.currentTimeMillis(),
+        )
+    }
+
+    companion object {
+        fun createDefaultProject(): Project {
+            val bgLayer = Layer(
+                name = "Sketch",
+                cels = mapOf(0 to Cel(surfaceId = 1L)),
+            )
+            val inkLayer = Layer(
+                name = "Ink",
+                cels = mapOf(0 to Cel(surfaceId = 2L)),
+            )
+            val scene = Scene(
+                name = "Scene 1",
+                frameCount = 12,
+                layers = listOf(bgLayer, inkLayer),
+            )
             return Project(
-                name = "Untitled",
-                canvas = CanvasSpec(widthPx = 1280, heightPx = 720, fps = 24),
+                name = "Untitled Animation",
+                canvas = CanvasSpec(widthPx = 1280, heightPx = 720, fps = 12),
                 scenes = listOf(scene),
             )
         }

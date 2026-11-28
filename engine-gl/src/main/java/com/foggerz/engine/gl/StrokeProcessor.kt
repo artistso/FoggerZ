@@ -4,98 +4,130 @@ import com.foggerz.core.common.Vec2
 import com.foggerz.core.common.catmullRom
 import com.foggerz.core.common.lerp
 import com.foggerz.core.model.Brush
-import kotlin.math.max
-
-/** A single sampled point of a stylus stroke. */
-data class InputSample(val pos: Vec2, val pressure: Float, val timeMs: Long)
 
 /**
- * One brush dab ready to be stamped: position, diameter, rotation and per-dab [flow].
- * [flow] is the coverage written into the stroke scratch buffer; the brush's overall
- * opacity is applied separately, once, when the finished stroke is composited.
+ * One stamped brush dab along a resampled stroke path.
  */
-data class Dab(val center: Vec2, val size: Float, val rotationRad: Float, val flow: Float)
+data class Dab(
+    val center: Vec2,
+    val size: Float,
+    val rotationRad: Float = 0f,
+    val flow: Float = 1f,
+)
 
 /**
- * Converts a noisy stream of stylus samples into a clean run of evenly spaced dabs.
- *
- * Pipeline per added sample:
- *   1. Exponential smoothing of position (brush.smoothing) to reduce jitter.
- *   2. Catmull-Rom interpolation between the last control points for smooth curves.
- *   3. Arc-length resampling at `spacing * diameter` so coverage is uniform
- *      regardless of stroke speed.
- *
- * The processor is stateful per stroke; create one (or call [reset]) per stroke.
+ * Pure stroke processor: takes raw stylus/touch positions + pressure, applies exponential
+ * smoothing, interpolates with Catmull-Rom splines, and resamples by arc length into
+ * evenly spaced [Dab] instances.
  */
-class StrokeProcessor(private val brush: Brush) {
-    private val raw = ArrayList<InputSample>()
-    private var smoothed: Vec2? = null
-    private var carry = 0f // leftover distance from previous segment
+class StrokeProcessor {
+    private var activeBrush: Brush? = null
+    private var smoothedPos: Vec2? = null
+    private var smoothedPressure: Float = 1f
+    private val controlPoints = ArrayList<Pair<Vec2, Float>>()
+    private var lastSampledPos: Vec2? = null
+    private var distanceCarry: Float = 0f
 
-    fun reset() {
-        raw.clear(); smoothed = null; carry = 0f
+    fun beginStroke(brush: Brush, pos: Vec2, pressure: Float): List<Dab> {
+        activeBrush = brush
+        val p = pressure.coerceIn(0f, 1f)
+        smoothedPos = pos
+        smoothedPressure = p
+        controlPoints.clear()
+        controlPoints.add(pos to p)
+        lastSampledPos = pos
+        distanceCarry = 0f
+        return listOf(makeDab(brush, pos, p))
     }
 
-    /** Pushes a sample and returns any dabs produced since the previous call. */
-    fun add(sample: InputSample): List<Dab> {
-        val s = brush.smoothing.coerceIn(0f, 0.95f)
-        val prev = smoothed
-        val sm = if (prev == null) sample.pos else lerp(prev, sample.pos, 1f - s)
-        smoothed = sm
-        raw.add(InputSample(sm, sample.pressure, sample.timeMs))
+    fun extendStroke(pos: Vec2, pressure: Float): List<Dab> {
+        val brush = activeBrush ?: return emptyList()
+        val prevSmoothed = smoothedPos ?: return beginStroke(brush, pos, pressure)
+        val alpha = (1f - brush.smoothing.coerceIn(0f, 0.95f)).coerceIn(0.05f, 1f)
+        val nextPos = lerp(prevSmoothed, pos, alpha)
+        val nextPressure = lerp(smoothedPressure, pressure.coerceIn(0f, 1f), alpha)
 
-        if (raw.size < 4) return emptyList()
-        val n = raw.size
-        return resampleSegment(raw[n - 4], raw[n - 3], raw[n - 2], raw[n - 1])
+        smoothedPos = nextPos
+        smoothedPressure = nextPressure
+        controlPoints.add(nextPos to nextPressure)
+
+        val n = controlPoints.size
+        if (n < 2) return emptyList()
+
+        val p0 = controlPoints[(n - 4).coerceAtLeast(0)]
+        val p1 = controlPoints[(n - 3).coerceAtLeast(0)]
+        val p2 = controlPoints[n - 2]
+        val p3 = controlPoints[n - 1]
+
+        return resampleSegment(brush, p0, p1, p2, p3)
     }
 
-    /** Flushes the final tail so the stroke reaches its last input point. */
-    fun finish(): List<Dab> {
-        if (raw.size < 2) {
-            // Single tap -> one dab.
-            val only = raw.firstOrNull() ?: return emptyList()
-            return listOf(dabAt(only.pos, only.pressure))
-        }
-        val n = raw.size
-        val a = raw[max(0, n - 2)]
-        val b = raw[n - 1]
-        return resampleSegment(a, a, b, b)
+    fun endStroke(): List<Dab> {
+        activeBrush = null
+        smoothedPos = null
+        controlPoints.clear()
+        lastSampledPos = null
+        distanceCarry = 0f
+        return emptyList()
     }
 
-    private fun resampleSegment(s0: InputSample, s1: InputSample, s2: InputSample, s3: InputSample): List<Dab> {
+    private fun resampleSegment(
+        brush: Brush,
+        p0: Pair<Vec2, Float>,
+        p1: Pair<Vec2, Float>,
+        p2: Pair<Vec2, Float>,
+        p3: Pair<Vec2, Float>,
+    ): List<Dab> {
         val dabs = ArrayList<Dab>()
-        val approxLen = s1.pos.distanceTo(s2.pos)
-        val avgPressure = (s1.pressure + s2.pressure) * 0.5f
-        val diameter = brush.diameterForPressure(avgPressure)
-        val step = max(1f, brush.spacing * diameter)
-        val subdiv = max(1, (approxLen / step).toInt() * 2)
+        val segLen = p1.first.distanceTo(p2.first)
+        // Wait until at least 3 points or interpolate directly between last two
+        val start = lastSampledPos ?: p1.first
+        val targetEnd = p3.first
+        val directLen = start.distanceTo(targetEnd)
+        if (directLen < 0.25f) return emptyList()
 
-        var t = 0f
-        val dt = 1f / subdiv
-        var i = 0
-        while (i <= subdiv) {
-            val p = catmullRom(s0.pos, s1.pos, s2.pos, s3.pos, t)
-            val pressure = lerp(s1.pressure, s2.pressure, t)
-            carry += if (i == 0) 0f else step / subdiv * 0f // placeholder; arc-length below
-            t += dt; i++
-            // Accumulate by true inter-point distance for even spacing.
-            if (dabs.isEmpty()) {
-                dabs.add(dabAt(p, pressure)); continue
+        val steps = (directLen / 2f).toInt().coerceIn(4, 64)
+        var prevPt = start
+        var prevPr = p2.second
+
+        for (i in 1..steps) {
+            val t = i.toFloat() / steps.toFloat()
+            val pt = if (controlPoints.size >= 4 && segLen > 0.1f) {
+                catmullRom(p0.first, p1.first, p2.first, p3.first, t)
+            } else {
+                lerp(p2.first, p3.first, t)
             }
-            val last = dabs.last().center
-            carry += p.distanceTo(last)
-            if (carry >= step) {
-                carry = 0f
-                dabs.add(dabAt(p, pressure))
+            val pr = lerp(p2.second, p3.second, t)
+            val stepDist = prevPt.distanceTo(pt)
+            if (stepDist <= 1e-4f) continue
+
+            val diameter = brush.diameterForPressure(pr).coerceAtLeast(1f)
+            val spacingPx = (brush.spacing.coerceAtLeast(0.01f) * diameter).coerceAtLeast(0.5f)
+
+            var traveled = 0f
+            var remain = stepDist
+            while (distanceCarry + remain >= spacingPx) {
+                val need = spacingPx - distanceCarry
+                traveled += need
+                val frac = (traveled / stepDist).coerceIn(0f, 1f)
+                val dabPos = lerp(prevPt, pt, frac)
+                val dabPr = lerp(prevPr, pr, frac)
+                dabs.add(makeDab(brush, dabPos, dabPr))
+                remain -= need
+                distanceCarry = 0f
             }
+            distanceCarry += remain
+            prevPt = pt
+            prevPr = pr
         }
+        lastSampledPos = prevPt
         return dabs
     }
 
-    private fun dabAt(p: Vec2, pressure: Float): Dab = Dab(
-        center = p,
-        size = brush.diameterForPressure(pressure),
+    private fun makeDab(brush: Brush, center: Vec2, pressure: Float): Dab = Dab(
+        center = center,
+        size = brush.diameterForPressure(pressure).coerceAtLeast(1f),
         rotationRad = 0f,
-        flow = brush.flowForPressure(pressure),
+        flow = brush.flowForPressure(pressure).coerceIn(0f, 1f),
     )
 }
