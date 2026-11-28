@@ -1,54 +1,95 @@
 # Foggerz
 
-A GPU-accelerated 2D bitmap **animation studio for Android**, built in Kotlin with an OpenGL ES 3.0 brush engine, Jetpack Compose UI, and the Procraaft Rust back end.
+### Paint in the fog. Animate in the clear.
 
-> **Status:** Active development. High-precision rendering, Fibonacci-based UI, and a vector-hybrid engine.
+**Foggerz is a GPU-accelerated 2D animation studio for Android tablets** — a place where a stylus stroke feels like ink, a timeline feels like an instrument, and your work belongs to you: no subscriptions, no ads, no accounts, no data collection. Ever.
+
+Built in Kotlin with an OpenGL ES 3.0 brush engine, a Jetpack Compose UI that blooms open in Fibonacci proportions, and the Procraaft Rust back end humming underneath.
+
+> **Status:** Active development — and moving fast. The studio compiles clean, 325+ JVM unit tests pass, and CI builds a fresh APK on every pull request.
 
 ---
 
-## 🎨 Vision
+## ✨ Why Foggerz feels different
 
-Foggerz is a tablet/stylus-first drawing and animation studio. Stylus input is smoothed (Catmull-Rom), arc-length resampled into evenly spaced dabs, and stamped as point sprites through a soft-tip fragment shader. The pipeline runs on the GL thread: brush stamps into per-cel FBO surfaces, the GPU compositor blends layers bottom-to-top, and the result presents over a transparency checkerboard.
+- **A brush engine that respects the stroke.** Stylus input is smoothed with Catmull-Rom curves, resampled by arc length into evenly spaced dabs, and stamped as point sprites through a soft-tip fragment shader — pressure, tilt and speed all survive the trip to the screen.
+- **A timeline you play like an instrument.** Drag cels along the track and they follow your finger, neighbours gliding aside. Grab a cel's right edge and *stretch its exposure* — 1's on 1, 1's on 5, 1's on 12 — with a live frame-count readout. Drag whole layer rows to re-stack your scene. Scrub by dragging across empty frames.
+- **Radial rhythm.** Exposure patterns from the animation tradition — Ones, Twos, Threes, Snap, Ease In, Ease Out — applied to a selection, a loop, or the whole scene in one tap, with a 25-step timing-only undo history that never touches your artwork pixels.
+- **Onion Skin Studio.** Five tuned presets (Clean, Inbetween, Rough, Arc, Layer) with depth up to 8 frames each way, per-side opacity and tint, feeding the GL ghost planner.
+- **The shine.** Opening a project sweeps an iridescent blue-violet-rose light across the studio — a small ceremony for starting work. It plays on entry, on project open, and when the timeline blooms open.
+- **Glass & light UI.** A Fibonacci-proportioned interface: panels scale and drift into place, tools live on a rail, and the canvas is always the hero.
 
-### 🛡️ Privacy & Ethics
-- **No Subscriptions.**
-- **No Data Collection.**
-- **No Data Retention.**
-- **No Ads.**
-- **Offline First.**
+## 🎬 What you can make
 
-## 🚀 Tech Stack
-- **Language:** Kotlin (+ Rust for the Procraaft back end)
-- **UI:** Jetpack Compose
-- **Rendering:** OpenGL ES 3.0 (`GLSurfaceView` + custom renderer)
-- **Min / Target SDK:** 26 (Android 8) / 34
-- **Build System:** Gradle 8.9 + Kotlin 1.9.24
+- Hand-drawn 2D animation, frame by frame, with layers, blend modes, onion skinning and playback.
+- Exports to **MP4, GIF and PNG sequences** — plus the native `.foggerz` project format for round-tripping your work.
+- Anything a pressure-sensitive brush and a blank frame can become.
 
-## 📦 Module layout
-```
-:app              Android application, MainActivity, theme
-:core-common      Pure-Kotlin math (Vec2, lerp, Catmull-Rom) + UndoStack
-:core-model       Document model: Project, Scene, Layer, Cel, Brush, RgbaColor
-:engine-gl        OpenGL ES paint engine: surfaces, brush renderer, compositor, stroke processor
-:feature-canvas   Compose canvas screen, GL view host, StudioState
-:feature-timeline (placeholder for timeline UI extraction)
-:feature-layers   (placeholder for layer-panel UI extraction)
-```
+## 🛡️ Privacy & ethics — the whole policy
 
-Dependencies flow downward only: features → engine → model → common. This keeps the pure logic testable on the JVM without an emulator.
+- **No subscriptions.**
+- **No data collection.**
+- **No data retention.**
+- **No ads.**
+- **Offline first.** Your art never leaves your device unless you export it.
 
-## 🛠 Building
+## 🚀 Get the APK
+
+Every pull request builds the app in GitHub Actions:
+
+1. Open the **Actions** tab → **Foggerz App (Android APK)**.
+2. Pick a run → download the **`foggerz-debug-apk`** artifact.
+3. Install it on any Android 8+ device (debug-signed, sideload-friendly).
+
+## 🛠 Build it yourself
+
 Requires **Android Studio (Koala / 2024.1+)** or a local Android SDK.
 
 ```bash
 # From the project root:
 ./gradlew :app:assembleDebug      # build a debug APK
-./gradlew test                    # run JVM unit tests (no device needed)
+./gradlew testDebugUnitTest       # run JVM unit tests (no device needed)
 ./gradlew installDebug            # install on a connected device/emulator
 ```
 
 > `local.properties` with `sdk.dir=...` is generated by Android Studio on first open.
+> Release builds sign from `keystore.properties` or the `FOGGERZ_*` environment variables, and fall back to the debug key when neither is configured — a release APK always assembles.
+
+## 🧱 Under the fog — architecture
+
+```
+:app              Android application, MainActivity, theme
+:core-common      Pure-Kotlin math (Vec2, lerp, Catmull-Rom), UndoStack, flood fill,
+                  GIF/LZW encoding, canvas-shape geometry, brush grain math
+:core-model       Document model: Project, Scene, Layer, Cel, Brush, RgbaColor —
+                  plus TimelineOps (cel moves, exposure spans), RadialPatterns
+                  (exposure rhythms + timing history), OnionSkinStudio presets
+:engine-gl        OpenGL ES paint engine: surfaces, brush renderer, compositor,
+                  stroke processor
+:feature-canvas   Compose studio screen, GL view host, StudioState, Gemini shine,
+                  fluid drag-and-drop timeline
+:feature-timeline Radial timing state (patterns, history) — UI extraction in progress
+:feature-layers   Layer-panel UI extraction (placeholder)
+:android          The Procraaft app (Rust back end front end) — separate Gradle project
+:crates           Procraaft Rust workspace
+```
+
+Dependencies flow downward only: features → engine → model → common. That discipline keeps the pure logic testable on the JVM without an emulator — and it's why the test count keeps climbing.
+
+Two codebases, one repo: the **Foggerz app** (Kotlin, at the root) and the **Procraaft back end** (Rust, `crates/` + `android/` + `desktop/`), each with its own CI. The Foggerz workflow is `foggerz-app.yml`; Procraaft's is `ci.yml` / `release.yml`.
+
+## 🗺️ Where it's going
+
+- Radial timing, fully wired: recipes, phrases, scores and morphs on the radial board (the patterns engine has landed; the board is next).
+- Brush Engine V2: stabilizer, ghost trail and the Brush Lab.
+- The Glass Horizon orb UI — tear-off panels, wires, golden-ratio fans.
+- Web-archive import: bring `.inkframe` / InkFrame web projects home into `.foggerz`.
+
+## 🤝 Contributing
+
+Pull requests are welcome — and every PR gets a CI-built APK to test with. Keep the module dependency direction (downward only), keep pure logic in `core-*` with JVM tests, and keep it WebView-free: Foggerz is native all the way down.
 
 ## License
 
 Copyright © 2026 Foggerz. All rights reserved.
+Original assets in this repository are MIT OR Apache-2.0 — see [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE), [`NOTICE`](NOTICE) and [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party assets.

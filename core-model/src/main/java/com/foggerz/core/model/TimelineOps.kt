@@ -141,6 +141,33 @@ object TimelineOps {
     fun extendExposure(scene: Scene, frame: Int, holdFrames: Int = 1): Scene =
         insertFrames(scene, frame + 1, holdFrames)
 
+    /**
+     * Sets the exposure span of the cel at [frame] on layer [layerId] to
+     * [newSpan] frames — the timeline edge-drag gesture from clip-based
+     * editors (drag a cel's right edge to stretch or shrink its hold).
+     *
+     * The cel's current span is the distance to the next explicit cel on the
+     * same layer, or to the end of the scene. Lengthening inserts frames
+     * after [frame] (scene-wide, exposure-sheet behaviour, like
+     * [extendExposure]); shortening removes frames from the tail of the
+     * span, also scene-wide — callers must first check that no other layer
+     * holds explicit cels in the removed range. Returns [scene] unchanged
+     * when there is no cel at [frame] on that layer or the span already
+     * equals [newSpan].
+     */
+    fun withExposure(scene: Scene, layerId: String, frame: Int, newSpan: Int): Scene {
+        require(newSpan >= 1) { "newSpan must be >= 1" }
+        val layer = scene.layers.firstOrNull { it.id == layerId } ?: return scene
+        if (!layer.cels.containsKey(frame)) return scene
+        val nextCel = layer.cels.keys.filter { it > frame }.minOrNull()
+        val currentSpan = (nextCel ?: scene.frameCount) - frame
+        return when {
+            newSpan > currentSpan -> insertFrames(scene, frame + 1, newSpan - currentSpan)
+            newSpan < currentSpan -> removeFrames(scene, frame + newSpan, currentSpan - newSpan)
+            else -> scene
+        }
+    }
+
     // ---- Range helpers ------------------------------------------------------
 
     private fun expandRange(range: IntRange, at: Int, count: Int, newFrameCount: Int): IntRange {

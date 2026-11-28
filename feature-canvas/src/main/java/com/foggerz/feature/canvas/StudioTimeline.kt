@@ -19,11 +19,15 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.foggerz.core.model.*
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Brush as ComposeBrush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -36,7 +40,7 @@ fun FibonacciTimeline(
     val expanded = state.timelineExpanded
     val alpha by animateFloatAsState(if (expanded) 1f else 0f, label = "alpha")
     val scale by animateFloatAsState(if (expanded) 1f else 0.4f, label = "scale")
-    
+
     val driftX by animateFloatAsState(if (expanded) 0f else 4f, label = "driftX")
     val driftY by animateFloatAsState(if (expanded) 0f else 4f, label = "driftY")
 
@@ -71,7 +75,7 @@ fun FibonacciTimeline(
                         Icon(if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White)
                     }
                 }
-                
+
                 FibonacciSquare(200, 0, 128) {
                     LayerSquareContent(state, onChanged)
                 }
@@ -80,6 +84,12 @@ fun FibonacciTimeline(
                     FrameSquareContent(state, onChanged)
                 }
             }
+        }
+
+        // Gemini shine sweep across the panel each time it opens — the shine
+        // is a shared intro effect, not gallery-only (see GeminiShine.kt).
+        if (expanded) {
+            GeminiShineSweep(active = true)
         }
     }
 }
@@ -111,33 +121,68 @@ fun FibonacciSquare(
 
 @Composable
 private fun LayerSquareContent(state: StudioState, onChanged: () -> Unit) {
+    val density = LocalDensity.current
+    val rowHeightPx = with(density) { 30.dp.toPx() }
+
+    // Fluid drag session: the dragged row follows the finger (translationY)
+    // and the reorder commits ONCE on drop, instead of swapping in 20 px
+    // steps mid-gesture like the previous implementation.
+    var dragLayerId by remember { mutableStateOf<String?>(null) }
+    var dragDy by remember { mutableFloatStateOf(0f) }
+
     Column(Modifier.fillMaxSize().padding(8.dp)) {
         Text("Layers", color = Color.White, fontWeight = FontWeight.ExtraBold)
         state.scene.layers.asReversed().forEach { layer ->
             val active = layer.id == state.activeLayerId
+            val isDragged = layer.id == dragLayerId
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
+                    .zIndex(if (isDragged) 1f else 0f)
+                    .graphicsLayer {
+                        translationY = if (isDragged) dragDy else 0f
+                        alpha = if (isDragged) 0.92f else 1f
+                        scaleX = if (isDragged) 1.03f else 1f
+                        scaleY = if (isDragged) 1.03f else 1f
+                    }
                     .clip(MaterialTheme.shapes.small)
                     .background(if (active) Color.White.copy(alpha = 0.1f) else Color.Transparent)
                     .pointerInput(layer.id) {
                         detectDragGestures(
-                            onDragStart = { state.activeLayerId = layer.id },
-                            onDragEnd = {
-                                if (state.altPressed) state.duplicateLayer(layer.id)
+                            onDragStart = {
+                                dragLayerId = layer.id
+                                dragDy = 0f
+                                state.activeLayerId = layer.id
                             },
-                            onDrag = { change, dragAmount -> 
-                                change.consume()
-                                if (Math.abs(dragAmount.y) > 20f) {
+                            onDragEnd = {
+                                // Display order is layers reversed: dragging DOWN one
+                                // row moves toward index-1 in state.scene.layers.
+                                val steps = (dragDy / rowHeightPx).roundToInt()
+                                if (steps != 0) {
                                     val layers = state.scene.layers
-                                    val currentIdx = layers.indexOfFirst { it.id == layer.id }
-                                    val nextIdx = if (dragAmount.y > 0) currentIdx - 1 else currentIdx + 1
-                                    if (nextIdx in layers.indices) {
-                                        state.swapLayers(layer.id, layers[nextIdx].id)
-                                        onChanged()
+                                    var idx = layers.indexOfFirst { it.id == layer.id }
+                                    val dir = if (steps > 0) -1 else 1
+                                    repeat(abs(steps)) {
+                                        val next = idx + dir
+                                        if (next in layers.indices) {
+                                            state.swapLayers(layer.id, layers[next].id)
+                                            idx = next
+                                        }
                                     }
+                                    onChanged()
                                 }
+                                if (state.altPressed) state.duplicateLayer(layer.id)
+                                dragLayerId = null
+                                dragDy = 0f
+                            },
+                            onDragCancel = {
+                                dragLayerId = null
+                                dragDy = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDy += dragAmount.y
                             }
                         )
                     }
@@ -205,6 +250,24 @@ fun DonutIconButton(
 
 // ─── Frame Strip ──────────────────────────────────────────────────────────────
 
+/**
+ * Frame strip with fluid drag-and-drop.
+ *
+ * Dragging a frame that holds a cel starts a reorder session: the cell
+ * follows the finger exactly (graphicsLayer translation), the cells between
+ * the source and the live target slot glide one cell over with
+ * [animateFloatAsState], and the move commits ONCE on drop via
+ * [StudioState.moveCel]. Cancelling snaps everything back — no data changed.
+ * (The previous implementation called moveCel repeatedly mid-gesture, which
+ * re-keyed the cells under the finger and juddered.)
+ *
+ * Dragging from an empty frame scrubs the playhead instead.
+ *
+ * Dragging from the right edge (last 8.dp) of the LAST cell of a cel's span
+ * edge-stretches the hold instead of moving the cel: the span preview
+ * highlights live with an "N frames · hold" label, and the resize commits
+ * ONCE on drop via [StudioState.setExposure]; cancelling changes nothing.
+ */
 @Composable
 private fun FrameStripForLayer(
     state: StudioState,
@@ -216,7 +279,40 @@ private fun FrameStripForLayer(
     val frameCount = state.scene.frameCount
     val currentFrame = state.currentFrame
     val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val cellWidthPx = with(density) { 24.dp.toPx() }
 
+    var dragFrame by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    // Scrub session (drag started on an empty frame): start frame + travel.
+    var scrubStart by remember { mutableStateOf<Int?>(null) }
+    var scrubOffsetX by remember { mutableFloatStateOf(0f) }
+
+    // Edge-stretch session (drag from the right edge of a span's last cell):
+    // the cel being stretched, its span at drag start, and the finger travel.
+    var stretchCelStart by remember { mutableStateOf<Int?>(null) }
+    var stretchBaseSpan by remember { mutableStateOf(0) }
+    var stretchOffsetX by remember { mutableFloatStateOf(0f) }
+    val edgeZonePx = with(density) { 8.dp.toPx() }
+
+    val stretchTargetSpan = stretchCelStart?.let {
+        (stretchBaseSpan + (stretchOffsetX / cellWidthPx).roundToInt()).coerceAtLeast(1)
+    }
+
+    val dragTarget = dragFrame?.let { f ->
+        (f + (dragOffsetX / cellWidthPx).roundToInt()).coerceIn(0, frameCount - 1)
+    }
+
+    // Span (in frames) of the cel starting at [celFrame] on this layer.
+    fun spanOf(celFrame: Int): Int {
+        val next = layer.cels.keys.filter { it > celFrame }.minOrNull()
+        return (next ?: frameCount) - celFrame
+    }
+
+    // Start frame of the cel whose span covers [cell], or null if blank there.
+    fun celStartCovering(cell: Int): Int? = layer.cels.keys.filter { it <= cell }.maxOrNull()
+
+    Box(Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -225,34 +321,123 @@ private fun FrameStripForLayer(
         for (i in 0 until frameCount) {
             val hasCel = layer.cels.containsKey(i)
             val isCurrent = i == currentFrame
+            val isDragged = i == dragFrame
+            val isTarget = dragTarget != null && i == dragTarget && dragFrame != i
+            // Cells covered by the live edge-stretch preview span.
+            val stretchFrom = stretchCelStart
+            val stretchTo = if (stretchFrom != null) {
+                stretchFrom + (stretchTargetSpan ?: stretchBaseSpan) - 1
+            } else null
+            val isStretchCell = stretchFrom != null && stretchTo != null && i in stretchFrom..stretchTo
+
+            // Cells between source and target glide one cell toward the source.
+            // Snapshot the delegated drag state into locals: smart casts do not
+            // apply to `by remember` properties inside this when.
+            val dragFrom = dragFrame
+            val dragTo = dragTarget
+            val shiftCells = when {
+                dragFrom == null || dragTo == null || isDragged -> 0f
+                dragFrom < dragTo && i in (dragFrom + 1)..dragTo -> -1f
+                dragFrom > dragTo && i in dragTo until dragFrom -> 1f
+                else -> 0f
+            }
+            val shiftPx by animateFloatAsState(shiftCells * cellWidthPx, label = "cellShift$i")
+
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(width = 24.dp, height = 40.dp)
+                    .zIndex(if (isDragged) 1f else 0f)
+                    .graphicsLayer {
+                        translationX = if (isDragged) dragOffsetX else shiftPx
+                        alpha = if (isDragged) 0.94f else 1f
+                        scaleX = if (isDragged) 1.12f else 1f
+                        scaleY = if (isDragged) 1.12f else 1f
+                        shadowElevation = if (isDragged) 12f else 0f
+                    }
                     .background(
                         when {
+                            isDragged     -> Color(0xFF00E5FF).copy(alpha = 0.38f)
+                            isStretchCell -> Color(0xFFFFD740).copy(alpha = 0.35f)
+                            isTarget  -> Color(0xFF00E5FF).copy(alpha = 0.30f)
                             isCurrent -> Color(0xFF00E5FF).copy(alpha = 0.22f)
                             hasCel    -> Color(0xFF3A3A44)
                             else      -> Color(0xFF1A1A20)
                         }
                     )
                     .border(
-                        width = 0.5.dp,
-                        color = if (isCurrent) Color(0xFF00E5FF)
+                        width = if (isDragged || isTarget || isStretchCell) 1.dp else 0.5.dp,
+                        color = if (isDragged || isTarget || isCurrent || isStretchCell) Color(0xFF00E5FF)
                                 else Color.White.copy(alpha = 0.07f),
                     )
-                    .pointerInput(i) {
+                    .pointerInput(i, layer.id) {
                         detectDragGestures(
-                            onDragStart = { onFrame(i) },
-                            onDrag = { change, delta ->
-                                change.consume()
-                                val frameDelta = (delta.x / 24f).toInt()
-                                if (frameDelta != 0 && state.hasCelAt(i)) {
-                                    state.moveCel(i, (i + frameDelta).coerceIn(0, frameCount - 1))
-                                    onMoved()
+                            onDragStart = { offset ->
+                                val celStart = celStartCovering(i)
+                                val isSpanEnd = celStart != null && i == celStart + spanOf(celStart) - 1
+                                if (celStart != null && isSpanEnd && offset.x >= cellWidthPx - edgeZonePx) {
+                                    // Edge-stretch: a drag from the right edge (last
+                                    // 8.dp) of the LAST cell of a cel's span resizes
+                                    // that cel's hold instead of moving the cel.
+                                    stretchCelStart = celStart
+                                    stretchBaseSpan = spanOf(celStart)
+                                    stretchOffsetX = 0f
+                                } else if (layer.cels.containsKey(i)) {
+                                    dragFrame = i
+                                    dragOffsetX = 0f
+                                } else {
+                                    scrubStart = i
+                                    scrubOffsetX = 0f
+                                    onFrame(i)
                                 }
                             },
-                            onDragEnd = {}
+                            onDrag = { change, delta ->
+                                change.consume()
+                                when {
+                                    stretchCelStart != null -> stretchOffsetX += delta.x
+                                    dragFrame == i -> dragOffsetX += delta.x
+                                    scrubStart != null -> {
+                                        scrubOffsetX += delta.x
+                                        val steps = (scrubOffsetX / cellWidthPx).toInt()
+                                        if (steps != 0) {
+                                            onFrame((scrubStart!! + steps).coerceIn(0, frameCount - 1))
+                                        }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                val stretchStart = stretchCelStart
+                                val targetSpan = stretchTargetSpan
+                                if (stretchStart != null && targetSpan != null) {
+                                    // Commit the edge-stretch ONCE on drop.
+                                    if (targetSpan != stretchBaseSpan &&
+                                        state.setExposure(stretchStart, targetSpan)
+                                    ) {
+                                        onMoved()
+                                    }
+                                } else {
+                                    val from = dragFrame
+                                    val target = dragTarget
+                                    if (from != null && target != null && target != from) {
+                                        state.moveCel(from, target)
+                                        onMoved()
+                                    }
+                                }
+                                dragFrame = null
+                                dragOffsetX = 0f
+                                scrubStart = null
+                                scrubOffsetX = 0f
+                                stretchCelStart = null
+                                stretchOffsetX = 0f
+                            },
+                            onDragCancel = {
+                                dragFrame = null
+                                dragOffsetX = 0f
+                                scrubStart = null
+                                scrubOffsetX = 0f
+                                stretchCelStart = null
+                                stretchOffsetX = 0f
+                            }
                         )
                     }
                     .clickableNoRipple { onFrame(i) }
@@ -283,6 +468,21 @@ private fun FrameStripForLayer(
                 Icons.Filled.Add, "Add Frame",
                 tint = Color.White.copy(alpha = 0.35f),
                 modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+
+        // Live span label while edge-stretching (top of the strip area).
+        if (stretchCelStart != null) {
+            Text(
+                "${stretchTargetSpan ?: stretchBaseSpan} frames · hold",
+                color = Color(0xFFFFD740),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
     }

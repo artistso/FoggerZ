@@ -50,6 +50,16 @@ class StudioState : ViewModel() {
     var fillActive by mutableStateOf(false)
     /** Whether the brush settings panel is open. */
     var showBrushSettings by mutableStateOf(false)
+    /** Whether the brush library dialog is open. */
+    var showBrushLibrary by mutableStateOf(false)
+    /** Tool-modifier toggles surfaced by the modifier rail. */
+    var sculptMode by mutableStateOf(false)
+    var symmetryEnabled by mutableStateOf(false)
+    var perspectiveEnabled by mutableStateOf(false)
+    /** Whether the expanded (Fibonacci) timeline panel is open. */
+    var timelineExpanded by mutableStateOf(false)
+    /** Whether Alt is currently held (e.g. alt-drag duplicates a layer on the timeline). */
+    var altPressed by mutableStateOf(false)
     /** Id of the layer currently being renamed (shows the rename dialog), or null. */
     var renamingLayerId by mutableStateOf<String?>(null)
 
@@ -81,7 +91,7 @@ class StudioState : ViewModel() {
     // Persistence status surfaced to the UI (e.g. a snackbar / title suffix).
     var statusMessage by mutableStateOf<String?>(null)
     var isBusy by mutableStateOf(false)
-        private set
+        @JvmName("setBusyState") private set
 
     /** Current viewport zoom as a percentage, shown in the toolbar. */
     var zoomPercent by mutableStateOf(100)
@@ -272,6 +282,49 @@ class StudioState : ViewModel() {
         activeLayerId = nextActive
     }
 
+    /** Swaps two layers' positions in the active scene's stack (timeline drag-reorder). */
+    fun swapLayers(idA: String, idB: String) {
+        if (idA == idB) return
+        updateScene { sc ->
+            val a = sc.layers.indexOfFirst { it.id == idA }
+            val b = sc.layers.indexOfFirst { it.id == idB }
+            if (a < 0 || b < 0) sc
+            else sc.copy(layers = sc.layers.toMutableList().also { val tmp = it[a]; it[a] = it[b]; it[b] = tmp })
+        }
+    }
+
+    /**
+     * Duplicates a layer directly above the original, as an independent drawing: every
+     * cel keeps its frame/transform but gets a fresh cel id and a fresh surface id, with
+     * the pixels cloned on the engine thread (mirrors [duplicateCelToNextFrame]). The
+     * copy becomes the active layer.
+     */
+    fun duplicateLayer(id: String) {
+        val src = scene.layerById(id) ?: return
+        val clones = ArrayList<Pair<Long, Long>>() // old surfaceId -> new surfaceId
+        val newCels = src.cels.mapValues { (_, cel) ->
+            val newSurfaceId = surfaceIds.getAndIncrement()
+            clones += cel.surfaceId to newSurfaceId
+            Cel(surfaceId = newSurfaceId, transform = cel.transform)
+        }
+        val copy = Layer(
+            name = "${src.name} copy",
+            opacity = src.opacity,
+            visible = src.visible,
+            locked = src.locked,
+            blendMode = src.blendMode,
+            cels = newCels,
+        )
+        updateScene { sc ->
+            val idx = sc.layers.indexOfFirst { it.id == id }
+            if (idx < 0) sc else sc.copy(layers = sc.layers.toMutableList().also { it.add(idx + 1, copy) })
+        }
+        if (clones.isNotEmpty()) {
+            postEngineWork?.invoke { engine -> clones.forEach { (oldId, newId) -> engine.cloneSurface(oldId, newId) } }
+        }
+        activeLayerId = copy.id
+    }
+
     /** Applies a validated edit to the current brush (from the settings panel). */
     fun updateBrush(transform: (Brush) -> Brush) {
         brush = transform(brush)
@@ -364,6 +417,43 @@ class StudioState : ViewModel() {
     /** Holds the current drawing [holdFrames] longer by inserting frames after it. */
     fun extendExposure(holdFrames: Int = 1) {
         updateScene { TimelineOps.extendExposure(it, currentFrame, holdFrames) }
+    }
+
+    /**
+     * The exposure span (in frames) of the cel starting at [frame] on the ACTIVE layer:
+     * frames until the next explicit cel on that layer, or to the end of the scene.
+     * Returns 1 when there is no cel at [frame].
+     */
+    fun exposureSpan(frame: Int): Int {
+        val layer = activeLayer
+        if (!layer.cels.containsKey(frame)) return 1
+        val nextCel = layer.cels.keys.filter { it > frame }.minOrNull()
+        return (nextCel ?: scene.frameCount) - frame
+    }
+
+    /**
+     * Sets the exposure span of the cel at [frame] on the ACTIVE layer to [newSpan]
+     * frames via [TimelineOps.withExposure] (timeline edge-stretch gesture). Lengthening
+     * inserts frames after [frame]; shortening removes frames from the span's tail —
+     * which shifts every layer, so shortening is REFUSED (returns false) when any OTHER
+     * layer has an explicit cel in the removed range (it would be destroyed). Returns
+     * false for an invalid span or no cel at [frame]; true when applied (including the
+     * span-unchanged no-op).
+     */
+    fun setExposure(frame: Int, newSpan: Int): Boolean {
+        if (newSpan < 1) return false
+        if (!activeLayer.cels.containsKey(frame)) return false
+        val currentSpan = exposureSpan(frame)
+        if (newSpan < currentSpan) {
+            val removedRange = (frame + newSpan) until (frame + currentSpan)
+            val blocked = scene.layers.any { other ->
+                other.id != activeLayerId && other.cels.keys.any { it in removedRange }
+            }
+            if (blocked) return false
+        }
+        updateScene { TimelineOps.withExposure(it, activeLayerId, frame, newSpan) }
+        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
+        return true
     }
 
     fun updateLayer(id: String, transform: (Layer) -> Layer) {
