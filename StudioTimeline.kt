@@ -1,4 +1,4 @@
-package com.inkframe.feature.canvas
+package com.foggerz.feature.canvas
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -23,7 +23,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.inkframe.core.model.*
+import com.foggerz.core.model.*
 import androidx.compose.ui.graphics.Brush as ComposeBrush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures

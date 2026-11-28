@@ -1,6 +1,6 @@
-package com.inkframe.core.model
+package com.foggerz.core.model
 
-import com.inkframe.core.common.Vec2
+import com.foggerz.core.common.Vec2
 
 /**
  * Stores the raw high-fidelity data of a single brush stroke.

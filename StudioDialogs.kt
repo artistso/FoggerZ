@@ -1,4 +1,4 @@
-package com.inkframe.feature.canvas
+package com.foggerz.feature.canvas
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,9 +17,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
-import com.inkframe.core.model.Brush
-import com.inkframe.core.model.DefaultBrushes
-import com.inkframe.core.model.MediaTypes
+import com.foggerz.core.model.Brush
+import com.foggerz.core.model.DefaultBrushes
+import com.foggerz.core.model.MediaTypes
 
 @Composable
 fun BrushLibraryDialog(

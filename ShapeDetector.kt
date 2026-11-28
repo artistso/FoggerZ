@@ -1,4 +1,4 @@
-package com.inkframe.core.common
+package com.foggerz.core.common
 
 import kotlin.math.*
 

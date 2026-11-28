@@ -1,4 +1,4 @@
-package com.inkframe.feature.canvas
+package com.foggerz.feature.canvas
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +20,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.inkframe.core.model.*
+import com.foggerz.core.model.*
 import androidx.compose.ui.graphics.Brush as ComposeBrush
 
 @Composable
@@ -106,7 +106,7 @@ fun LabeledSlider(
 
 @Composable
 fun LayerRow(
-    layer: com.inkframe.core.model.Layer,
+    layer: com.foggerz.core.model.Layer,
     active: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
