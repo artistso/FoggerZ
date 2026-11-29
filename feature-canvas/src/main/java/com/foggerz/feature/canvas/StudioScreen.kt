@@ -239,9 +239,16 @@ fun StudioScreen(state: StudioState = viewModel()) {
         )
     }
 
+    if (state.showBrushLibrary) {
+        BrushLibraryDialog(
+            onSelect = { state.brush = it; state.showBrushLibrary = false },
+            onDismiss = { state.showBrushLibrary = false },
+        )
+    }
 
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF1E1E22))) {
+
+    Column(Modifier.fillMaxSize().background(GlassTheme.BackdropBrush)) {
 
             TopToolbar(
                 state = state,
@@ -276,7 +283,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     canvasView?.setShowChecker(state.showChecker)
                 },
             )
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
+              GlassPanel(Modifier.fillMaxSize()) {
                 AndroidView(
                     factory = { ctx ->
                         CanvasView(
@@ -325,6 +333,21 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
+                )
+              }
+                // Glass Horizon edge orbs (slice 1): TOOLS opens the brush
+                // library, ACTIONS opens export. Both are real, wired actions.
+                OrbButton(
+                    label = "TOOLS",
+                    selected = state.showBrushLibrary,
+                    onClick = { state.showBrushLibrary = true },
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp),
+                )
+                OrbButton(
+                    label = "ACTIONS",
+                    selected = showExportDialog,
+                    onClick = { showExportDialog = true },
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
                 )
             }
             TimelineControls(
