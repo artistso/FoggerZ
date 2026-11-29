@@ -6,19 +6,10 @@ import com.foggerz.core.model.Brush
 import java.nio.FloatBuffer
 
 /**
- * Stamps brush dabs into a stroke **scratch** surface using point sprites, then
- * composites the finished scratch onto a cel exactly once.
- *
- * Why a scratch buffer? If dabs were stamped straight onto the cel with the brush
- * opacity baked in, overlapping dabs (dense spacing, soft tips, slow strokes, turns)
- * would accumulate and darken. Instead:
- *
- *   1. [stampToScratch] writes per-dab *flow* into the scratch buffer. For normal
- *      brushes it uses GL_MAX blending so overlaps take the maximum coverage (uniform,
- *      no darkening). For build-up brushes (airbrush) it accumulates additively, which
- *      is the desired airbrush behaviour.
- *   2. [compositeScratchToCel] applies the whole flattened stroke to the cel a single
- *      time at the brush's overall opacity (or subtracts it, for the eraser).
+ * Stamps brush dabs directly onto a cel surface using point sprites
+ * ([stampDirect]): standard source-over blending, destination-out for the
+ * eraser. Also owns the overlay program used by [blit] to copy one surface
+ * into another (clone/preview seeding).
  */
 class BrushRenderer(context: Context) {
     private val program = linkProgram(
@@ -58,33 +49,34 @@ class BrushRenderer(context: Context) {
     }
 
     /**
-     * Stamps [dabs] into the [scratch] surface. [buildUp] selects additive accumulation
-     * (airbrush) vs. GL_MAX (uniform coverage, no darkening). The brush [color] RGB is
-     * written; per-dab flow comes from each [Dab].
+     * Stamps [dabs] directly onto [target] with standard source-over blending
+     * (destination-out for the eraser). Per-dab alpha = brush opacity × dab
+     * flow × tip falloff (in the fragment shader). Build-up brushes accumulate
+     * naturally where dabs overlap.
      */
-    fun stampToScratch(scratch: GlSurface, brush: Brush, color: com.foggerz.core.model.RgbaColor, dabs: List<Dab>, buildUp: Boolean) {
+    fun stampDirect(target: GlSurface, brush: Brush, color: com.foggerz.core.model.RgbaColor, dabs: List<Dab>) {
         if (dabs.isEmpty()) return
-        scratch.bind()
+        target.bind()
 
         GLES30.glEnable(GLES30.GL_BLEND)
-        if (buildUp) {
-            // Accumulate coverage: src.a + dst.a*(1-src.a), color follows coverage.
-            GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+        GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+        if (brush.kind == com.foggerz.core.model.BrushKind.ERASER) {
+            // Eraser: destination-out — coverage removes existing alpha.
+            GLES30.glBlendFuncSeparate(
+                GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+                GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+            )
+        } else {
             GLES30.glBlendFuncSeparate(
                 GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA,
                 GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
             )
-        } else {
-            // Take the max coverage where dabs overlap -> uniform stroke, no build-up.
-            // RGB also maxed; since all dabs share the brush color this is exact.
-            GLES30.glBlendEquation(GLES30.GL_MAX)
-            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
         }
 
         GLES30.glUseProgram(program)
-        GLES30.glUniform2f(uCanvasSize, scratch.width.toFloat(), scratch.height.toFloat())
+        GLES30.glUniform2f(uCanvasSize, target.width.toFloat(), target.height.toFloat())
         GLES30.glUniform1f(uHardness, brush.hardness)
-        GLES30.glUniform4f(uColor, color.r, color.g, color.b, 1f)
+        GLES30.glUniform4f(uColor, color.r, color.g, color.b, brush.opacity)
 
         ensureCapacity(dabs.size)
         cpuBuffer.clear()
@@ -120,38 +112,7 @@ class BrushRenderer(context: Context) {
         GLES30.glDisableVertexAttribArray(2)
         GLES30.glDisableVertexAttribArray(3)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
-
-        // Restore default blend equation for subsequent passes.
-        GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
-    }
-
-    /**
-     * Composites the finished [scratch] stroke onto [target] a single time at
-     * [opacity]. When [erase] is true the scratch coverage is subtracted from the
-     * target's alpha (eraser); otherwise it is painted source-over.
-     */
-    fun compositeScratchToCel(target: GlSurface, scratch: GlSurface, opacity: Float, erase: Boolean) {
-        target.bind()
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
-        if (erase) {
-            GLES30.glBlendFuncSeparate(
-                GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA,
-                GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA,
-            )
-        } else {
-            GLES30.glBlendFuncSeparate(
-                GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA,
-                GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
-            )
-        }
-
-        GLES30.glUseProgram(overlayProgram)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, scratch.textureId)
-        GLES30.glUniform1i(oStroke, 0)
-        GLES30.glUniform1f(oOpacity, opacity.coerceIn(0f, 1f))
-        drawQuad(overlayProgram)
+        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     /**
