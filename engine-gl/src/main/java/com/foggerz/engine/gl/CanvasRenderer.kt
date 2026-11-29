@@ -93,8 +93,14 @@ class CanvasRenderer(
         GLES30.glClearColor(0.5f, 0.5f, 0.5f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val specs = sceneProvider()
-        TestCard.paintIfPending(e, specs)   // TEMPORARY DIAGNOSTIC (2026-11-28)
-        e.composeAndPresent(specs, screenW, screenH, showChecker, viewport.inverseCoeffs())
+        // TEMPORARY DIAGNOSTIC (2026-11-28): while the draw list is empty, show
+        // the test card as an overlay; once a cel exists, paint it into the cel.
+        if (TestCard.pending && specs.isEmpty()) {
+            TestCard.presentOverlay(context, e, screenW, screenH, showChecker, viewport.inverseCoeffs())
+        } else {
+            TestCard.paintIfPending(e, specs)
+            e.composeAndPresent(specs, screenW, screenH, showChecker, viewport.inverseCoeffs())
+        }
     }
 
     private fun drainEvents(e: PaintEngine) {
