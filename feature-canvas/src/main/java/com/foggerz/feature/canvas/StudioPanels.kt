@@ -25,100 +25,11 @@ import androidx.compose.ui.graphics.Brush as ComposeBrush
 
 fun foggerzPercent(v: Float): String = "${(v * 100f).toInt()}%"
 
-// ─── Brush Rail ─────────────────────────────────────────────────────────────
 
-@Composable
-fun BrushRail(state: StudioState, onSelect: (Brush) -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
-    ) {
-        // Library shortcut
-        IconButton(
-            onClick = { state.showBrushLibrary = true },
-            modifier = Modifier.size(44.dp)
-        ) {
-            Icon(Icons.Filled.Add, "Brush Library", tint = Color(0xFF666677), modifier = Modifier.size(20.dp))
-        }
 
-        DefaultBrushes.all.forEach { brush ->
-            val isSelected = brush.id == state.brush.id
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isSelected) Color(0xFF00E5FF).copy(alpha = 0.18f)
-                        else Color.Black.copy(alpha = 0.3f)
-                    )
-                    .border(
-                        width = if (isSelected) 1.5.dp else 0.dp,
-                        color = if (isSelected) Color(0xFF00E5FF) else Color.Transparent,
-                        shape = CircleShape
-                    )
-                    .clickableNoRipple { onSelect(brush) }
-            ) {
-                Text(
-                    text = brush.name.take(2).uppercase(),
-                    color = if (isSelected) Color(0xFF00E5FF) else Color(0xFFAAAAAA),
-                    fontSize = 9.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-        }
-    }
-}
 
-// ─── Modifier Rail ──────────────────────────────────────────────────────────
 
-@Composable
-fun ModifierRail(state: StudioState) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
-    ) {
-        RailIconButton(Icons.Filled.Edit, "Sculpt Mode", state.sculptMode) {
-            state.sculptMode = !state.sculptMode
-        }
-        RailIconButton(Icons.Filled.Flip, "Symmetry", state.symmetryEnabled) {
-            state.symmetryEnabled = !state.symmetryEnabled
-        }
-        RailIconButton(Icons.Filled.GridOn, "Perspective", state.perspectiveEnabled) {
-            state.perspectiveEnabled = !state.perspectiveEnabled
-        }
-    }
-}
 
-@Composable
-private fun RailIconButton(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) Color(0xFF00E5FF) else Color(0xFF555566),
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun ToolToggle(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) Color(0xFF00E5FF) else Color(0xFF555566),
-        )
-    }
-}
 
 // ─── VFX HUD ─────────────────────────────────────────────────────────────────
 
