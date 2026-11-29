@@ -523,7 +523,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     AnnotatedString(
                         "FoggerZ · frame ${state.currentFrame + 1}/${state.scene.frameCount}" +
                             " · ${state.scene.layers.size} layers · ${state.project.canvas.fps} fps" +
-                            " · brush ${state.brush.name} · theme ${state.glassTheme.name}",
+                            " · brush ${state.brush.name} · theme ${state.glassTheme.name}" +
+                            " · cels ${state.activeLayer.cels.size} · undo ${state.canUndo}",
                     ),
                 )
                 state.statusMessage = "Report copied"
