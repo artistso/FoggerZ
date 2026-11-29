@@ -92,8 +92,10 @@ import com.foggerz.core.model.MediaTypes
 import kotlinx.coroutines.delay
 
 /**
- * The top-level studio UI: a left tool rail (brushes), the central GL canvas, a right
- * panel (layers + color), and a bottom timeline with playback + onion skin toggle.
+ * The top-level studio UI: top toolbar, the central GL canvas, and the
+ * bottom timeline (transport controls + the fluid frame strip). The generic
+ * rail/panel shell was erased 2026-11-28 at Steven's direction; the Glass
+ * Horizon shell replaces it. Engine/state wiring is unchanged.
  */
 @Composable
 fun StudioScreen(state: StudioState = viewModel()) {
@@ -228,14 +230,6 @@ fun StudioScreen(state: StudioState = viewModel()) {
         }
     }
 
-    if (state.showBrushSettings) {
-        BrushSettingsPanel(
-            brush = state.brush,
-            onChange = { transform -> state.updateBrush(transform) },
-            onReset = { state.updateBrush { BrushAdjustments.resetToDefault(it) } },
-            onDismiss = { state.showBrushSettings = false },
-        )
-    }
 
     if (state.showOnionSettings) {
         OnionSettingsPanel(
@@ -245,37 +239,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
         )
     }
 
-    if (state.showColorPicker) {
-        ColorPickerDialog(
-            initial = state.color,
-            onConfirm = { picked -> state.commitColor(picked); canvasView?.requestRender() },
-            onDismiss = { state.showColorPicker = false },
-        )
-    }
 
-    val renamingId = state.renamingLayerId
-    if (renamingId != null) {
-        val layer = state.scene.layerById(renamingId)
-        if (layer != null) {
-            RenameLayerDialog(
-                currentName = layer.name,
-                onConfirm = { name -> state.renameLayer(renamingId, name) },
-                onDismiss = { state.renamingLayerId = null },
-            )
-        } else {
-            state.renamingLayerId = null
-        }
-    }
 
-    Row(Modifier.fillMaxSize().background(Color(0xFF1E1E22))) {
-        BrushRail(
-            current = state.brush,
-            onSelect = { state.brush = it },
-            onOpenSettings = { state.showBrushSettings = true },
-            modifier = Modifier,
-        )
+    Column(Modifier.fillMaxSize().background(Color(0xFF1E1E22))) {
 
-        Column(Modifier.weight(1f)) {
             TopToolbar(
                 state = state,
                 onUndo = { canvasView?.undo() },
@@ -369,9 +336,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                 state = state,
                 onChanged = { canvasView?.requestRender() },
             )
-        }
 
-        SidePanel(state = state, onChanged = { canvasView?.requestRender() })
     }
 
     // Gemini shine intro: plays at entry and again on every project open.
@@ -496,103 +461,7 @@ private fun TopToolbar(
     }
 }
 
-@Composable
-private fun BrushRail(
-    current: Brush,
-    onSelect: (Brush) -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier
-            .width(60.dp)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        DefaultBrushes.all.forEach { b ->
-            val selected = b.id == current.id
-            Surface(
-                color = if (selected) MaterialTheme.colorScheme.primary else Color(0xFF2C2C32),
-                shape = CircleShape,
-                modifier = Modifier.size(44.dp),
-            ) {
-                // Tapping the selected brush again opens its settings; tapping another selects it.
-                IconButton(onClick = { if (selected) onOpenSettings() else onSelect(b) }) {
-                    Text(b.name.take(1), color = Color.White)
-                }
-            }
-        }
-        // Explicit settings (tune) button so the gesture is discoverable.
-        Surface(color = Color(0xFF2C2C32), shape = CircleShape, modifier = Modifier.size(44.dp)) {
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Filled.Tune, contentDescription = "Brush settings", tint = Color.White)
-            }
-        }
-    }
-}
 
-@Composable
-private fun BrushSettingsPanel(
-    brush: Brush,
-    onChange: ((Brush) -> Brush) -> Unit,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Brush — ${brush.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                LabeledSlider(
-                    label = "Size", value = brush.sizePx, range = BrushAdjustments.SIZE_RANGE,
-                    valueText = "${brush.sizePx.toInt()} px",
-                ) { v -> onChange { BrushAdjustments.withSize(it, v) } }
-
-                LabeledSlider(
-                    label = "Min size", value = brush.minSizePx, range = BrushAdjustments.MIN_SIZE_RANGE,
-                    valueText = "${brush.minSizePx.toInt()} px",
-                ) { v -> onChange { BrushAdjustments.withMinSize(it, v) } }
-
-                LabeledSlider(
-                    label = "Opacity", value = brush.opacity, range = BrushAdjustments.OPACITY_RANGE,
-                    valueText = percent(brush.opacity),
-                ) { v -> onChange { BrushAdjustments.withOpacity(it, v) } }
-
-                LabeledSlider(
-                    label = "Flow", value = brush.flow, range = BrushAdjustments.FLOW_RANGE,
-                    valueText = percent(brush.flow),
-                ) { v -> onChange { BrushAdjustments.withFlow(it, v) } }
-
-                LabeledSlider(
-                    label = "Hardness", value = brush.hardness, range = BrushAdjustments.HARDNESS_RANGE,
-                    valueText = percent(brush.hardness),
-                ) { v -> onChange { BrushAdjustments.withHardness(it, v) } }
-
-                LabeledSlider(
-                    label = "Spacing", value = brush.spacing, range = BrushAdjustments.SPACING_RANGE,
-                    valueText = percent(brush.spacing),
-                ) { v -> onChange { BrushAdjustments.withSpacing(it, v) } }
-
-                LabeledSlider(
-                    label = "Smoothing", value = brush.smoothing, range = BrushAdjustments.SMOOTHING_RANGE,
-                    valueText = percent(brush.smoothing),
-                ) { v -> onChange { BrushAdjustments.withSmoothing(it, v) } }
-
-                ToggleRow("Pressure → size", brush.pressureToSize) { e ->
-                    onChange { BrushAdjustments.withPressureToSize(it, e) }
-                }
-                ToggleRow("Pressure → opacity", brush.pressureToOpacity) { e ->
-                    onChange { BrushAdjustments.withPressureToOpacity(it, e) }
-                }
-                ToggleRow("Build-up (airbrush)", brush.buildUp) { e ->
-                    onChange { BrushAdjustments.withBuildUp(it, e) }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        dismissButton = { TextButton(onClick = onReset) { Text("Reset") } },
-    )
-}
 
 @Composable
 private fun LabeledSlider(
@@ -679,55 +548,7 @@ private fun SwatchDot(color: RgbaColor) {
     )
 }
 
-@Composable
-private fun ColorPickerDialog(
-    initial: RgbaColor,
-    onConfirm: (RgbaColor) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    // Edit in HSV; seed from the incoming RGBA. Preserve the source alpha.
-    var hsv by remember(initial) { mutableStateOf(Hsv.fromRgba(initial)) }
-    val preview = hsv.toRgba()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Pick a colour") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Live preview swatch.
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .size(48.dp)
-                        .clip(MaterialTheme.shapes.small)
-                        .background(Color(preview.toArgb())),
-                )
-                LabeledSlider(
-                    label = "Hue", value = hsv.h, range = 0f..360f,
-                    valueText = "${hsv.h.toInt()}\u00B0",
-                ) { v -> hsv = hsv.withHue(v) }
-                LabeledSlider(
-                    label = "Saturation", value = hsv.s, range = 0f..1f,
-                    valueText = percent(hsv.s),
-                ) { v -> hsv = hsv.withSaturation(v) }
-                LabeledSlider(
-                    label = "Brightness", value = hsv.v, range = 0f..1f,
-                    valueText = percent(hsv.v),
-                ) { v -> hsv = hsv.withValue(v) }
-                LabeledSlider(
-                    label = "Alpha", value = hsv.a, range = 0f..1f,
-                    valueText = percent(hsv.a),
-                ) { v -> hsv = hsv.withAlpha(v) }
-                Text("#${hexOf(preview)}", color = Color.White)
-            }
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(preview); onDismiss() }) { Text("Select") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Uppercase ARGB hex without the leading "0x". */
-private fun hexOf(c: RgbaColor): String = "%08X".format(c.toArgb())
 
 /**
  * The always-visible timeline control row: transport, frame readout, loop
@@ -808,205 +629,11 @@ private fun FpsStepper(fps: Int, onFps: (Int) -> Unit) {
     }
 }
 
-@Composable
-private fun LayerRow(
-    layer: com.foggerz.core.model.Layer,
-    active: Boolean,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    deletable: Boolean,
-    onSelect: () -> Unit,
-    onToggleVisible: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Surface(
-        color = if (active) Color(0xFF3A3A44) else Color(0xFF2C2C32),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(2.dp)) {
-            IconButton(onClick = onToggleVisible, modifier = Modifier.size(32.dp)) {
-                Icon(
-                    if (layer.visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                    contentDescription = if (layer.visible) "Hide layer" else "Show layer",
-                    tint = if (layer.visible) Color.White else Color(0xFF777780),
-                )
-            }
-            Text(
-                layer.name,
-                color = if (layer.visible) Color.White else Color(0xFF999AA2),
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-                    .clickableNoRipple(onSelect),
-            )
-            IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.KeyboardArrowUp, "Move up",
-                    tint = if (canMoveUp) Color.White else Color(0xFF55555C))
-            }
-            IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.KeyboardArrowDown, "Move down",
-                    tint = if (canMoveDown) Color.White else Color(0xFF55555C))
-            }
-            IconButton(onClick = onRename, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Edit, "Rename layer", tint = Color.White)
-            }
-            IconButton(onClick = onDelete, enabled = deletable, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Delete, "Delete layer",
-                    tint = if (deletable) Color.White else Color(0xFF55555C))
-            }
-        }
-    }
-}
 
-@Composable
-private fun RenameLayerDialog(
-    currentName: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var text by remember(currentName) { mutableStateOf(currentName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Rename layer") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                label = { Text("Layer name") },
-            )
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(text); onDismiss() }) { Text("Rename") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
+
+
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BlendModePicker(
-    current: BlendMode,
-    onSelect: (BlendMode) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Blend", color = Color.White, modifier = Modifier.weight(1f))
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-        ) {
-            // A compact, tappable field showing the current mode.
-            Surface(
-                color = Color(0xFF2C2C32),
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier
-                    .menuAnchor()
-                    .widthIn(min = 110.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Text(current.displayName, color = Color.White, modifier = Modifier.weight(1f))
-                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Color.White)
-                }
-            }
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                BlendMode.entries.forEach { mode ->
-                    DropdownMenuItem(
-                        text = { Text(mode.displayName) },
-                        onClick = { onSelect(mode); expanded = false },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SidePanel(state: StudioState, onChanged: () -> Unit) {
-    Column(
-        Modifier.background(Color(0xFF26262B)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Layers", color = Color.White, modifier = Modifier.weight(1f))
-            IconButton(onClick = { state.addLayer(); onChanged() }) {
-                Icon(Icons.Filled.Add, contentDescription = "Add layer", tint = Color.White)
-            }
-        }
-        // Top of the stack appears first in the panel (reversed list order).
-        val layerCount = state.scene.layers.size
-        state.scene.layers.asReversed().forEachIndexed { revIndex, layer ->
-            val stackIndex = layerCount - 1 - revIndex
-            LayerRow(
-                layer = layer,
-                active = layer.id == state.activeLayerId,
-                canMoveUp = stackIndex < layerCount - 1,
-                canMoveDown = stackIndex > 0,
-                onSelect = { state.activeLayerId = layer.id; onChanged() },
-                onToggleVisible = { state.toggleLayerVisible(layer.id); onChanged() },
-                onMoveUp = { state.moveLayerUp(layer.id); onChanged() },
-                onMoveDown = { state.moveLayerDown(layer.id); onChanged() },
-                onRename = { state.renamingLayerId = layer.id },
-                onDelete = { state.deleteLayer(layer.id); onChanged() },
-                deletable = layerCount > 1,
-            )
-        }
-
-        // Opacity + blend mode for the active layer.
-        val active = state.activeLayer
-        LabeledSlider(
-            label = "Layer opacity", value = active.opacity, range = 0f..1f,
-            valueText = percent(active.opacity),
-        ) { v -> state.setLayerOpacity(active.id, v); onChanged() }
-        BlendModePicker(
-            current = active.blendMode,
-            onSelect = { mode -> state.setLayerBlendMode(active.id, mode); onChanged() },
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Color", color = Color.White, modifier = Modifier.weight(1f))
-            // Current colour swatch — tap to open the HSV picker.
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color(state.color.toArgb()))
-                    .border(2.dp, Color.White, CircleShape)
-                    .clickableNoRipple { state.showColorPicker = true },
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            state.project.colorPalette.forEach { c ->
-                Box(
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(c.toArgb()))
-                        .clickableNoRipple { state.commitColor(c); onChanged() },
-                )
-            }
-        }
-        if (!state.recentColors.isEmpty()) {
-            Text("Recent", color = Color.White)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                state.recentColors.colors.take(6).forEach { c ->
-                    Box(
-                        Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(c.toArgb()))
-                            .clickableNoRipple { state.commitColor(c); onChanged() },
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun ExportDialog(
     onDismiss: () -> Unit,
