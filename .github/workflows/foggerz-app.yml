@@ -1,0 +1,49 @@
+name: Foggerz App (Android APK)
+
+# Builds the Foggerz app at the repository root (Kotlin / Jetpack Compose,
+# modules :app, :core-common, :core-model, :engine-gl, :feature-canvas,
+# :feature-timeline, :feature-layers). This is separate from ci.yml, which
+# builds the Procraaft Rust workspace and the Procraaft app under android/.
+#
+# Runs on pull requests and by hand (Actions > Foggerz App > Run workflow).
+# The debug APK is signed with the standard debug key, so it installs
+# directly for testing; release signing stays as configured in
+# app/build.gradle.kts (keystore.properties / FOGGERZ_* env, debug fallback).
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foggerz-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Foggerz (unit tests, debug APK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests (all modules)
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: APK summary
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          ls -lh "$apk"
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Foggerz debug APK: \`$apk\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foggerz-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
