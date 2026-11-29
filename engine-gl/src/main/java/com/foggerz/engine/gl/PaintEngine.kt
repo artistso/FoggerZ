@@ -43,6 +43,12 @@ class PaintEngine(
     private var strokeColor: RgbaColor = RgbaColor.BLACK
     /** Full-cel pixels (GL bottom-up RGBA) captured at [beginStroke] for undo. */
     private var strokeBeforeFull: ByteBuffer? = null
+    /**
+     * Working copy of the stroke cel's pixels (top-down ARGB). Dabs are
+     * rasterized here by [CpuBrush] and the dirty region is uploaded to the
+     * cel after each batch — the same writePixels path the flood fill uses.
+     */
+    private var strokePixels: IntArray? = null
     private val dirty = DirtyRegion()
 
     /** Undo/redo history for committed strokes (and future structural edits). */
@@ -88,8 +94,13 @@ class PaintEngine(
         strokeBrush = brush
         strokeColor = color
         dirty.reset()
-        // Snapshot the cel before the first dab lands (undo source).
-        strokeBeforeFull = cel.readPixels(0, 0, canvasWidth, canvasHeight)
+        // Snapshot the cel before the first dab lands (undo source), and
+        // convert it into the CPU working copy the dabs rasterize into.
+        val before = cel.readPixels(0, 0, canvasWidth, canvasHeight)
+        strokeBeforeFull = before
+        val argb = IntArray(canvasWidth * canvasHeight)
+        PixelConvert.rgbaBottomUpToArgbTopDown(before, canvasWidth, canvasHeight, argb)
+        strokePixels = argb
         addDabs(activeStroke!!.add(first))
     }
 
@@ -127,6 +138,7 @@ class PaintEngine(
         strokeCelId = -1L
         strokeBrush = null
         strokeBeforeFull = null
+        strokePixels = null
     }
 
     /** Copies the [rect] region (GL bottom-up coords) out of a full-cel pixel buffer. */
@@ -204,8 +216,33 @@ class PaintEngine(
         if (dabs.isEmpty()) return
         val brush = strokeBrush ?: return
         val cel = strokeCel ?: return
+        val px = strokePixels ?: return
         for (d in dabs) dirty.addCircle(d.center.x, d.center.y, d.size)
-        brushRenderer.stampDirect(cel, brush, strokeColor, dabs)
+        CpuBrush.stamp(px, canvasWidth, canvasHeight, brush, strokeColor, dabs)
+        uploadStrokeDirty(cel)
+    }
+
+    /** Uploads the stroke's accumulated dirty region from the CPU working copy. */
+    private fun uploadStrokeDirty(cel: GlSurface) {
+        val px = strokePixels ?: return
+        val rect = dirty.toIntRect(canvasWidth, canvasHeight, padding = 2) ?: return
+        val buf = ByteBuffer.allocateDirect(rect.w * rect.h * 4)
+            .order(java.nio.ByteOrder.nativeOrder())
+        for (row in 0 until rect.h) {
+            // writePixels expects GL bottom-up rows: emit the rect bottom-first.
+            val srcY = rect.y + (rect.h - 1 - row)
+            var src = srcY * canvasWidth + rect.x
+            for (i in 0 until rect.w) {
+                val c = px[src]
+                buf.put(((c shr 16) and 0xFF).toByte())
+                buf.put(((c shr 8) and 0xFF).toByte())
+                buf.put((c and 0xFF).toByte())
+                buf.put(((c shr 24) and 0xFF).toByte())
+                src++
+            }
+        }
+        buf.position(0)
+        cel.writePixels(rect.x, canvasHeight - rect.bottom, rect.w, rect.h, buf)
     }
 
     // ---- Undo / redo --------------------------------------------------------
@@ -248,6 +285,7 @@ class PaintEngine(
         strokeCelId = -1L
         strokeBrush = null
         strokeBeforeFull = null
+        strokePixels = null
         surfaces.values.forEach { it.release() }
         surfaces.clear()
         undoStack.clear()
