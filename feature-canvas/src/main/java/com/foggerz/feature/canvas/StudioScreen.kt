@@ -3,15 +3,11 @@ package com.foggerz.feature.canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -68,7 +64,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
 import com.foggerz.core.model.BrushAdjustments
 import com.foggerz.core.model.OnionSkinSettings
-import com.foggerz.core.model.TimelineDrag
 import com.foggerz.core.model.Hsv
 import com.foggerz.core.model.RgbaColor
 import androidx.compose.runtime.Composable
@@ -365,10 +360,14 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            TimelineBar(
+            TimelineControls(
                 state = state,
                 onPlayToggle = { state.togglePlay() },
                 onFrame = { f -> state.setFrame(f); canvasView?.requestRender() },
+            )
+            FibonacciTimeline(
+                state = state,
+                onChanged = { canvasView?.requestRender() },
             )
         }
 
@@ -730,8 +729,15 @@ private fun ColorPickerDialog(
 /** Uppercase ARGB hex without the leading "0x". */
 private fun hexOf(c: RgbaColor): String = "%08X".format(c.toArgb())
 
+/**
+ * The always-visible timeline control row: transport, frame readout, loop
+ * range, FPS and the exposure-sheet edit actions. The frame strip itself
+ * lives in [FibonacciTimeline] (fluid drag, edge-stretch, scrub), rendered
+ * directly below this row; this row preserves the controls the old private
+ * TimelineBar carried that FibonacciTimeline does not have.
+ */
 @Composable
-private fun TimelineBar(state: StudioState, onPlayToggle: () -> Unit, onFrame: (Int) -> Unit) {
+private fun TimelineControls(state: StudioState, onPlayToggle: () -> Unit, onFrame: (Int) -> Unit) {
     // Any edit mutates the document and needs a redraw; reuse onFrame's redraw via -1.
     val redraw: () -> Unit = { onFrame(state.currentFrame) }
     Row(
@@ -768,86 +774,6 @@ private fun TimelineBar(state: StudioState, onPlayToggle: () -> Unit, onFrame: (
         TimelineAction(Icons.Filled.ContentPaste, "Paste cel", enabled = state.canPaste) { state.pasteCel(); redraw() }
         TimelineAction(Icons.Filled.Clear, "Clear cel", enabled = state.hasCelAtCurrentFrame) { state.clearCelAtCurrentFrame(); redraw() }
         TimelineAction(Icons.Filled.Delete, "Remove frame") { state.removeFrame(); redraw() }
-
-        FrameStrip(state = state, onFrame = onFrame, onMoved = { redraw() })
-    }
-}
-
-/**
- * The scrollable row of frame cells. Tapping a cell seeks to it; dragging a cell that has
- * a drawing moves that cel to wherever you release (via the pure [TimelineDrag] math).
- */
-@Composable
-private fun RowScope.FrameStrip(
-    state: StudioState,
-    onFrame: (Int) -> Unit,
-    onMoved: () -> Unit,
-) {
-    val cellW = 14.dp
-    val gap = 2.dp
-    val density = LocalDensity.current
-    val cellWpx = with(density) { cellW.toPx() }
-    val gapPx = with(density) { gap.toPx() }
-    val frameCount = state.scene.frameCount
-
-    // Drag start + most-recent x, captured in the pointer scope (not recomposed state).
-    val dragStartX = remember { floatArrayOf(-1f) }
-    val dragLastX = remember { floatArrayOf(0f) }
-
-    Row(
-        Modifier
-            .weight(1f)
-            .padding(start = 6.dp)
-            .pointerInput(frameCount) {
-                detectDragGestures(
-                    onDragStart = { offset -> dragStartX[0] = offset.x; dragLastX[0] = offset.x },
-                    onDragEnd = {
-                        val drag = TimelineDrag.resolveDrag(
-                            startX = dragStartX[0],
-                            endX = dragLastX[0],
-                            frameCount = frameCount,
-                            cellWidth = cellWpx,
-                            spacing = gapPx,
-                        ) { state.hasCelAt(it) }
-                        if (drag != null && drag.isMove) {
-                            state.moveCel(drag.from, drag.to)
-                            onMoved()
-                        }
-                        dragStartX[0] = -1f
-                    },
-                    onDrag = { change, _ -> dragLastX[0] = change.position.x },
-                )
-            },
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        val range = state.scene.playbackRange
-        for (f in 0 until frameCount) {
-            val active = f == state.currentFrame
-            val hasCel = state.activeLayer.cels.containsKey(f)
-            val inRange = f in range
-            val isEdge = f == range.first || f == range.last
-            Box(
-                Modifier
-                    .size(width = cellW, height = 28.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(
-                        when {
-                            active -> MaterialTheme.colorScheme.primary
-                            hasCel -> Color(0xFF4A4A52)
-                            else -> Color(0xFF333339)
-                        }.let { base -> if (inRange) base else base.copy(alpha = 0.4f) },
-                    )
-                    // Mark the loop in/out edges with a secondary accent underline bar.
-                    .then(
-                        if (isEdge) Modifier.border(
-                            width = 2.dp,
-                            color = MaterialTheme.colorScheme.secondary,
-                            shape = MaterialTheme.shapes.small,
-                        ) else Modifier,
-                    )
-                    .clickableNoRipple { onFrame(f) },
-            )
-        }
     }
 }
 
