@@ -24,7 +24,8 @@ import androidx.compose.ui.graphics.Color
  *
  * - [GeminiShineIntro] plays on first composition and again whenever
  *   [GeminiShineIntro]'s `trigger` changes. `StudioScreen` passes the current
- *   project, so it plays at app entry and on every project open.
+ *   project's stable id, so it plays at app entry and on every project open —
+ *   and NOT on edits, which replace the project object via copy().
  * - [GeminiShineSweep] plays whenever its `active` flag turns true; the
  *   timeline panel uses it when it expands.
  *
