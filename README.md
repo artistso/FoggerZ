@@ -1,54 +1,155 @@
 # Foggerz
 
-A GPU-accelerated 2D bitmap **animation studio for Android**, built in Kotlin with an OpenGL ES 3.0 brush engine, Jetpack Compose UI, and the Procraaft Rust back end.
+### Paint in the fog. Animate in the clear.
 
-> **Status:** Active development. High-precision rendering, Fibonacci-based UI, and a vector-hybrid engine.
+**Foggerz is a 2D animation studio for Android tablets**, built by Steven Owens
+([@soquarky](https://github.com/artistso)). It is the native merger of two of
+his projects: the **InkFrame** interface — the Glass Horizon orb-and-ring UI
+from his web studio — rebuilt in Kotlin/Jetpack Compose on top of a GPU paint
+engine, with the **ProCraft** codebase (Rust engine, `android/` + `crates/`)
+living in the same repo as its foundation and reference.
+
+No subscriptions, no ads, no accounts, no data collection. Your art stays on
+your device.
 
 ---
 
-## 🎨 Vision
+## 🧭 What's going on in this repo
 
-Foggerz is a tablet/stylus-first drawing and animation studio. Stylus input is smoothed (Catmull-Rom), arc-length resampled into evenly spaced dabs, and stamped as point sprites through a soft-tip fragment shader. The pipeline runs on the GL thread: brush stamps into per-cel FBO surfaces, the GPU compositor blends layers bottom-to-top, and the result presents over a transparency checkerboard.
+If you just landed here, this is the map:
 
-### 🛡️ Privacy & Ethics
-- **No Subscriptions.**
-- **No Data Collection.**
-- **No Data Retention.**
-- **No Ads.**
-- **Offline First.**
+- **The Foggerz app (repo root) is the active product.** Modules `:app`,
+  `:core-common`, `:core-model`, `:engine-gl`, `:feature-canvas`,
+  `:feature-timeline`, `:feature-layers`. This is what the APK below installs
+  (applicationId `com.foggerz.studio`).
+- **The ProCraft app (`android/` + `crates/`) is a separate Gradle/Rust
+  project** that ships in the same repo. It is *not* what the Foggerz APK
+  builds. Two codebases, one roof — see *Architecture* below.
+- **Current work lives on the branch `atlas/foggerz-p1-radial-apk` (PR #2)**
+  until it merges to `main`: the Glass Horizon interface, the radial ring
+  timeline, and the InkFrame feature ports all landed there first.
+- **Status (2026-11-29):** the Glass Horizon shell is live — themed glass
+  backdrop, radial ring timeline, orb fans, Brush Lab, onion-skin studio,
+  layers, playback, save/load (`.foggerz`), MP4/GIF/PNG export. The brush
+  stroke path has just been rebuilt on a CPU rasterizer (the same proven
+  pixel path the flood fill uses) and is in final on-device verification.
+  The full app type-checks clean and **356 JVM unit tests pass**.
 
-## 🚀 Tech Stack
-- **Language:** Kotlin (+ Rust for the Procraaft back end)
-- **UI:** Jetpack Compose
-- **Rendering:** OpenGL ES 3.0 (`GLSurfaceView` + custom renderer)
-- **Min / Target SDK:** 26 (Android 8) / 34
-- **Build System:** Gradle 8.9 + Kotlin 1.9.24
+## 🚀 Get the APK
 
-## 📦 Module layout
+CI builds the app in GitHub Actions (workflow **Foggerz App (Android APK)**):
+
+1. Open the **Actions** tab → **Foggerz App (Android APK)**.
+2. Pick the latest successful run → download the **`foggerz-debug-apk`**
+   artifact.
+3. Install on any Android 8+ device (debug-signed, sideload-friendly).
+
+## 🖐️ The interface — Glass Horizon
+
+InkFrame's interface, native. A glass panel holds the canvas; everything
+else orbits it:
+
+- **Radial ring timeline** — frames live on rings around the canvas
+  (geometry ported from InkFrame's `radial-timeline.js`). Tap a slot to
+  jump, drag to scrub, **ALL RINGS** shows every ring, PLAY runs the loop.
+- **TOOLS** (left orb) — brushes, brush library, eyedropper, bucket fill.
+- **LINE** (left orb) — freehand pen, or line / rectangle / ellipse shapes
+  committed through the stroke engine.
+- **COLOR** (right orb) — HSV picker, swatches, recent colours.
+- **FX** (right orb) — Onion Skin Studio: depth, ghost opacity, tint, and
+  the five presets (Clean, Inbetween, Rough, Arc, Layer), plus the
+  transparency checkerboard toggle.
+- **ACTIONS** (right orb) — undo / redo, open, save, export, new, fit, 100%.
+- **THEMES** (right orb) — Rose (the InkFrame default), Blue, Graphite;
+  the choice persists across launches.
+- **Brush Lab** (top tab) — size, min size, opacity, flow, hardness,
+  spacing, stabilization, pressure response — live while you draw.
+- **TIMING** (top bar) — FPS, hold patterns from the animation tradition
+  (Ones, Twos, Threes, Snap, Ease In, Ease Out — applied to the active
+  layer's exposure spans), loop in/out points.
+- **Bottom bar** — STUDIO deck (brush / frame / layers / timing status),
+  GALLERY, frame readout, LAYERS panel, and REPORT (copies a one-line
+  session summary).
+
+Opening a project sweeps the Gemini shine — a blue-violet-rose light —
+across the glass. A small ceremony for starting work.
+
+## 🖌️ The engine
+
+- **OpenGL ES 3.0 compositor**: per-cel GPU surfaces, blend modes, onion
+  ghosts, checkerboard presentation with pan / zoom / rotate.
+- **Strokes**: stylus samples are smoothed and resampled by arc length into
+  evenly spaced dabs by the stroke processor, then rasterized into the
+  cel's pixels and uploaded — every stroke is one undoable command.
+- **Flood fill** with tolerance, **eyedropper** colour sampling, and a
+  `.foggerz` project format (zip of JSON + cel images) with a version gate.
+- Pure logic (document model, timeline ops, radial patterns, onion
+  planner, flood fill, encoders) is JVM-tested without an emulator.
+
+## 🧱 Architecture
+
 ```
-:app              Android application, MainActivity, theme
-:core-common      Pure-Kotlin math (Vec2, lerp, Catmull-Rom) + UndoStack
-:core-model       Document model: Project, Scene, Layer, Cel, Brush, RgbaColor
-:engine-gl        OpenGL ES paint engine: surfaces, brush renderer, compositor, stroke processor
-:feature-canvas   Compose canvas screen, GL view host, StudioState
-:feature-timeline (placeholder for timeline UI extraction)
-:feature-layers   (placeholder for layer-panel UI extraction)
+:app              Android application, MainActivity
+:core-common      Pure-Kotlin math (Vec2, lerp, Catmull-Rom), UndoStack,
+                  flood fill, GIF/LZW encoding, canvas-shape + brush math
+:core-model       Document model: Project, Scene, Layer, Cel, Brush,
+                  RgbaColor — plus TimelineOps (cel moves, exposure),
+                  RadialPatterns (exposure rhythms + timing history),
+                  OnionSkinStudio presets
+:engine-gl        OpenGL ES paint engine: GlSurface, Compositor,
+                  BrushRenderer, CpuBrush, StrokeProcessor, PaintEngine
+:feature-canvas   The studio: StudioScreen (Glass Horizon shell),
+                  CanvasView (GL host + touch), StudioState, radial ring,
+                  orb fans + panels, Gemini shine
+:feature-timeline Radial timing state (patterns, history)
+:feature-layers   Layer-panel extraction (in progress)
 ```
 
-Dependencies flow downward only: features → engine → model → common. This keeps the pure logic testable on the JVM without an emulator.
+Dependencies flow downward only: features → engine → model → common.
 
-## 🛠 Building
-Requires **Android Studio (Koala / 2024.1+)** or a local Android SDK.
+The **ProCraft** project (`android/`, `crates/`, `desktop/`) is the Rust
+engine codebase Foggerz grew alongside — its own Gradle build, its own CI
+(`ci.yml` / `release.yml`). The Foggerz workflow is `foggerz-app.yml`.
+
+## 🛠 Build it yourself
+
+Requires JDK 17 and an Android SDK (API 34):
 
 ```bash
-# From the project root:
 ./gradlew :app:assembleDebug      # build a debug APK
-./gradlew test                    # run JVM unit tests (no device needed)
+./gradlew testDebugUnitTest       # JVM unit tests (no device needed)
 ./gradlew installDebug            # install on a connected device/emulator
 ```
 
-> `local.properties` with `sdk.dir=...` is generated by Android Studio on first open.
+Release builds sign from `keystore.properties` or the `FOGGERZ_*`
+environment variables and fall back to the debug key when neither is set.
 
-## License
+## 🛡️ Privacy — the whole policy
 
-Copyright © 2026 Foggerz. All rights reserved.
+- **No subscriptions. No ads. No accounts.**
+- **No data collection. No data retention.**
+- **Offline first.** Your art never leaves your device unless you export it.
+
+## 📜 Provenance & licensing
+
+- **InkFrame** is Steven Owens's own work; its interface and feature set
+  are ported here natively (no WebView, no HTML).
+- **ProCraft's** own code is original, **MIT OR Apache-2.0** (see
+  `ATTRIBUTION.md`). Its stock brushes are clean-room: settings modelled on
+  familiar defaults with every value offset, all shapes and grains drawn in
+  code. It includes a Rust port of the MyPaint engine (ISC) and a reader
+  for Krita preset/bundle formats — no Procreate code, no GPL code.
+- Foggerz keeps the attribution and NOTICE files of everything it builds on.
+
+## 🗺️ Roadmap
+
+- Brush Engine V2 — the full parameter engine from InkFrame's web build
+  (5,855 LOC) ported behind the Brush Lab panel.
+- Workspaces and the tablet command deck as native surfaces.
+- Autosave + crash-recovery snapshots.
+- Merge PR #2 to `main`; production signing; Play Store listing.
+
+---
+
+*Foggerz is built by Steven Owens (artistso / soquarky), with Atlas.
+Paint in the fog. Animate in the clear.*
