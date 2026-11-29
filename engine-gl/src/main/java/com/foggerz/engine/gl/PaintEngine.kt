@@ -18,12 +18,12 @@ import java.util.concurrent.ConcurrentHashMap
  * [Compositor]. All methods must be invoked on the GL thread (the renderer guarantees
  * this by routing UI events through a thread-safe queue).
  *
- * ## Stroke-buffer compositing
- * A stroke is never stamped directly onto its cel. Instead, dabs accumulate in a
- * reusable [strokeScratch] surface, and a [strokePreview] surface (cel + scratch) is
- * shown while the stroke is wet. Only when the stroke ends is the scratch composited
- * onto the real cel — exactly once, at the brush opacity. This removes the dab-overlap
- * darkening that direct stamping produces.
+ * ## Stroke compositing
+ * Dabs are stamped directly onto the stroke's cel with standard source-over
+ * blending (destination-out for the eraser). The pre-stroke pixels are
+ * snapshotted at [beginStroke] so the finished stroke registers as one
+ * undoable command over its dirty rect. (Simplified 2026-11-29 from the
+ * scratch/preview design: fewer GL joints between touch and pixels.)
  */
 class PaintEngine(
     private val context: Context,
@@ -35,17 +35,14 @@ class PaintEngine(
     private val brushRenderer by lazy { BrushRenderer(context) }
     private val compositor by lazy { Compositor(context, canvasWidth, canvasHeight) }
 
-    // Reusable scratch + preview surfaces, allocated on first stroke.
-    private var strokeScratch: GlSurface? = null
-    private var strokePreview: GlSurface? = null
-
     // Active stroke state.
     private var activeStroke: StrokeProcessor? = null
     private var strokeCel: GlSurface? = null
     private var strokeCelId: Long = -1L
     private var strokeBrush: Brush? = null
     private var strokeColor: RgbaColor = RgbaColor.BLACK
-    private var strokeOpacity: Float = 1f
+    /** Full-cel pixels (GL bottom-up RGBA) captured at [beginStroke] for undo. */
+    private var strokeBeforeFull: ByteBuffer? = null
     private val dirty = DirtyRegion()
 
     /** Undo/redo history for committed strokes (and future structural edits). */
@@ -81,12 +78,6 @@ class PaintEngine(
         brushRenderer.blit(dst, src)
     }
 
-    private fun scratch(): GlSurface =
-        strokeScratch ?: GlSurface(canvasWidth, canvasHeight).also { strokeScratch = it }
-
-    private fun preview(): GlSurface =
-        strokePreview ?: GlSurface(canvasWidth, canvasHeight).also { strokePreview = it }
-
     // ---- Stroke lifecycle ---------------------------------------------------
 
     fun beginStroke(surfaceId: Long, brush: Brush, color: RgbaColor, first: InputSample) {
@@ -96,10 +87,9 @@ class PaintEngine(
         strokeCelId = surfaceId
         strokeBrush = brush
         strokeColor = color
-        strokeOpacity = brush.opacity
         dirty.reset()
-
-        scratch().clear(0f, 0f, 0f, 0f)   // fresh wet layer
+        // Snapshot the cel before the first dab lands (undo source).
+        strokeBeforeFull = cel.readPixels(0, 0, canvasWidth, canvasHeight)
         addDabs(activeStroke!!.add(first))
     }
 
@@ -113,26 +103,19 @@ class PaintEngine(
         val cel = strokeCel
         val brush = strokeBrush
         val celId = strokeCelId
+        val beforeFull = strokeBeforeFull
         if (cel != null && brush != null) {
             addDabs(proc.finish())
 
-            // Convert the accumulated dirty bounds (top-left origin) to a clamped rect,
-            // then to GL's bottom-left origin for pixel read/write.
+            // The stroke is already on the cel (direct stamping). Register it
+            // as one undoable command over its dirty rect: BEFORE is sliced
+            // from the snapshot taken at beginStroke, AFTER is read back now.
             val topRect = dirty.toIntRect(canvasWidth, canvasHeight, padding = 2)
-            if (topRect != null) {
+            if (topRect != null && beforeFull != null) {
                 val glRect = topToGlRect(topRect)
-                val before = cel.readPixels(glRect.x, glRect.y, glRect.w, glRect.h)
-
-                brushRenderer.compositeScratchToCel(
-                    target = cel,
-                    scratch = scratch(),
-                    opacity = strokeOpacity,
-                    erase = brush.kind == BrushKind.ERASER,
-                )
-
+                val before = sliceRect(beforeFull, glRect)
                 val after = cel.readPixels(glRect.x, glRect.y, glRect.w, glRect.h)
                 val snapshot = StrokeSnapshot(celId, glRect, before, after)
-                // The stroke is already on the cel, so register without re-applying.
                 undoStack.pushAlreadyApplied(
                     StrokeCommand(snapshot, restore = ::restorePixels),
                 )
@@ -143,6 +126,22 @@ class PaintEngine(
         strokeCel = null
         strokeCelId = -1L
         strokeBrush = null
+        strokeBeforeFull = null
+    }
+
+    /** Copies the [rect] region (GL bottom-up coords) out of a full-cel pixel buffer. */
+    private fun sliceRect(full: ByteBuffer, rect: IntRect): ByteBuffer {
+        val rowBytes = canvasWidth * 4
+        val out = ByteBuffer.allocateDirect(rect.w * rect.h * 4)
+        val src = full.duplicate()
+        for (row in 0 until rect.h) {
+            src.position((rect.y + row) * rowBytes + rect.x * 4)
+            val chunk = ByteArray(rect.w * 4)
+            src.get(chunk)
+            out.put(chunk)
+        }
+        out.position(0)
+        return out
     }
 
     /**
@@ -204,8 +203,9 @@ class PaintEngine(
     private fun addDabs(dabs: List<Dab>) {
         if (dabs.isEmpty()) return
         val brush = strokeBrush ?: return
+        val cel = strokeCel ?: return
         for (d in dabs) dirty.addCircle(d.center.x, d.center.y, d.size)
-        brushRenderer.stampToScratch(scratch(), brush, strokeColor, dabs, buildUp = brush.buildUp)
+        brushRenderer.stampDirect(cel, brush, strokeColor, dabs)
     }
 
     // ---- Undo / redo --------------------------------------------------------
@@ -247,6 +247,7 @@ class PaintEngine(
         strokeCel = null
         strokeCelId = -1L
         strokeBrush = null
+        strokeBeforeFull = null
         surfaces.values.forEach { it.release() }
         surfaces.clear()
         undoStack.clear()
@@ -290,28 +291,10 @@ class PaintEngine(
         showChecker: Boolean,
         invCoeffs: FloatArray,
     ) {
-        // If a stroke is wet, build a preview (cel + scratch) and substitute it for the
-        // cel being drawn so the artist sees the in-progress stroke without modifying
-        // the real cel yet.
-        var previewSurface: GlSurface? = null
-        val cel = strokeCel
-        val brush = strokeBrush
-        if (cel != null && brush != null) {
-            val pv = preview()
-            brushRenderer.blit(pv, cel)                       // preview := cel
-            brushRenderer.compositeScratchToCel(              // preview += wet stroke
-                target = pv, scratch = scratch(),
-                opacity = strokeOpacity, erase = brush.kind == BrushKind.ERASER,
-            )
-            previewSurface = pv
-        }
-
+        // Strokes stamp directly onto their cel, so the draw list is presented
+        // as-is — no wet-stroke preview substitution.
         val draws = specs.map { spec ->
-            val surf = if (spec.surfaceId == strokeCelId && previewSurface != null) {
-                previewSurface
-            } else {
-                getOrCreateSurface(spec.surfaceId)
-            }
+            val surf = getOrCreateSurface(spec.surfaceId)
             Compositor.LayerDraw(
                 surf, spec.opacity, spec.blendOrdinal,
                 spec.tintR, spec.tintG, spec.tintB, spec.tintStrength,
@@ -437,8 +420,6 @@ class PaintEngine(
     fun release() {
         surfaces.values.forEach { it.release() }
         surfaces.clear()
-        strokeScratch?.release(); strokeScratch = null
-        strokePreview?.release(); strokePreview = null
         brushRenderer.release()
         compositor.release()
     }
