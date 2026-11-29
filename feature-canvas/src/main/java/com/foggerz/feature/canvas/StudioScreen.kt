@@ -375,9 +375,11 @@ fun StudioScreen(state: StudioState = viewModel()) {
         SidePanel(state = state, onChanged = { canvasView?.requestRender() })
     }
 
-    // Gemini shine intro: plays at entry and again on every project open
-    // (the trigger is the project itself, replaced by replaceProject on load).
-    GeminiShineIntro(trigger = state.project)
+    // Gemini shine intro: plays at entry and again on every project open.
+    // Keyed by the project's stable id, NOT the project object: every edit
+    // replaces the project via copy() (see StudioState.updateScene), so
+    // keying on the object would replay the sweep on every edit.
+    GeminiShineIntro(trigger = state.project.id)
 
     // Forward Activity lifecycle to the GL view so it can pause/resume rendering and back
     // up artwork before the EGL context may be destroyed.
