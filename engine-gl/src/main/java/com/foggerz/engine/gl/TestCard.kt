@@ -1,6 +1,10 @@
 package com.foggerz.engine.gl
 
 import android.content.Context
+import com.foggerz.core.common.Vec2
+import com.foggerz.core.model.DefaultBrushes
+import com.foggerz.core.model.RgbaColor
+import kotlin.math.sin
 
 /**
  * TEMPORARY DIAGNOSTIC (2026-11-28) — remove after the grey-stroke hunt.
@@ -53,7 +57,32 @@ object TestCard {
     fun paintIfPending(engine: PaintEngine, specs: List<PaintEngine.LayerDrawSpec>) {
         if (!pending || specs.isEmpty()) return
         pending = false
-        writeCard(engine, engine.getOrCreateSurface(specs.first().surfaceId))
+        val surfaceId = specs.first().surfaceId
+        writeCard(engine, engine.getOrCreateSurface(surfaceId))
+        syntheticStroke(engine, surfaceId)
+    }
+
+    /**
+     * Fires a synthetic stroke through the REAL stroke chain (StrokeProcessor
+     * dabs -> scratch -> cel composite), bypassing only the touch layer: a
+     * green sine wave across the canvas middle with the 32px round brush.
+     * If the wave is visible over the card, the dab chain works and the dead
+     * link is touch/event delivery; if not, the dab chain itself is dead.
+     */
+    private fun syntheticStroke(engine: PaintEngine, surfaceId: Long) {
+        val w = engine.canvasWidth.toFloat()
+        val h = engine.canvasHeight.toFloat()
+        val brush = DefaultBrushes.round
+        val color = RgbaColor(0.1f, 0.85f, 0.3f, 1f)
+        val steps = 40
+        fun sample(i: Int): InputSample {
+            val x = w * (0.08f + 0.84f * i / steps)
+            val y = h * (0.5f + 0.22f * sin(i * 0.55f))
+            return InputSample(Vec2(x, y), 1f, 1_000L + i * 16L)
+        }
+        engine.beginStroke(surfaceId, brush, color, sample(0))
+        for (i in 1..steps) engine.extendStroke(sample(i))
+        engine.endStroke()
     }
 
     /** Route 1: draw the card over the canvas area, ignoring the document. */
