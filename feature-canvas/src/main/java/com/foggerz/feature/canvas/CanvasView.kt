@@ -170,19 +170,43 @@ class CanvasView(
     /**
      * Loads an `.foggerz` package from [file], restoring cel pixels onto fresh GPU
      * surfaces. Returns the decoded [Project] via [onResult] (on the GL thread). The
-     * engine's existing surfaces and undo history are discarded first.
+     * package is fully parsed and staged BEFORE the engine is touched (see
+     * [loadStaged]), so a corrupt, truncated or newer-version file leaves the
+     * project currently on screen intact.
      */
     fun loadProject(file: File, onResult: (Result<Project>) -> Unit) {
         runOnEngine { engine ->
             val result = runCatching {
-                engine.resetForLoad()
-                BufferedInputStream(FileInputStream(file)).use { input ->
-                    ProjectPackage.read(engine.celImageIO(), input)
-                }
+                BufferedInputStream(FileInputStream(file)).use { input -> loadStaged(engine, input) }
             }
             onResult(result)
             requestRender()
         }
+    }
+
+    /**
+     * Two-phase project load. Phase 1 parses the whole package into memory via a
+     * capturing [ProjectPackage.CelImageIO] — [ProjectPackage.read] only pushes
+     * pixels into the supplied IO, so nothing on the GPU is touched yet and any
+     * parse/validation failure throws with the current project unharmed. Phase 2
+     * (only after a successful parse) resets the engine, drops the previous
+     * project's context-loss backups so a later EGL recreation cannot resurrect
+     * its pixels into the new project, and replays the staged cel images.
+     */
+    private fun loadStaged(engine: PaintEngine, input: InputStream): Project {
+        val staged = LinkedHashMap<Long, ByteArray>()
+        val stagingIo = object : ProjectPackage.CelImageIO {
+            override fun encode(surfaceId: Long): ByteArray? = null
+            override fun decode(surfaceId: Long, bytes: ByteArray) {
+                staged[surfaceId] = bytes
+            }
+        }
+        val project = ProjectPackage.read(stagingIo, input)
+        engine.resetForLoad()
+        backupStore.clear()
+        val io = engine.celImageIO()
+        for ((id, bytes) in staged) io.decode(id, bytes)
+        return project
     }
 
     /**
@@ -237,12 +261,11 @@ class CanvasView(
         }
     }
 
-    /** Loads a project from a SAF [input] stream. */
+    /** Loads a project from a SAF [input] stream (staged; see [loadStaged]). */
     fun loadProjectFrom(input: InputStream, onResult: (Result<Project>) -> Unit) {
         runOnEngine { engine ->
             val result = runCatching {
-                engine.resetForLoad()
-                BufferedInputStream(input).use { ProjectPackage.read(engine.celImageIO(), it) }
+                BufferedInputStream(input).use { loadStaged(engine, it) }
             }
             onResult(result)
             requestRender()
