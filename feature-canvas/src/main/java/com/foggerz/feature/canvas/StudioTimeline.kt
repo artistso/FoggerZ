@@ -278,6 +278,10 @@ private fun FrameStripForLayer(
 ) {
     val frameCount = state.scene.frameCount
     val currentFrame = state.currentFrame
+    // Playback (loop) range: cells outside it render dimmed, its first/last
+    // cells carry an accent edge — the same treatment the old StudioScreen
+    // FrameStrip gave them, kept when the strip moved here.
+    val range = state.scene.playbackRange
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val cellWidthPx = with(density) { 24.dp.toPx() }
@@ -321,6 +325,8 @@ private fun FrameStripForLayer(
         for (i in 0 until frameCount) {
             val hasCel = layer.cels.containsKey(i)
             val isCurrent = i == currentFrame
+            val inRange = i in range
+            val isRangeEdge = i == range.first || i == range.last
             val isDragged = i == dragFrame
             val isTarget = dragTarget != null && i == dragTarget && dragFrame != i
             // Cells covered by the live edge-stretch preview span.
@@ -363,12 +369,19 @@ private fun FrameStripForLayer(
                             isCurrent -> Color(0xFF00E5FF).copy(alpha = 0.22f)
                             hasCel    -> Color(0xFF3A3A44)
                             else      -> Color(0xFF1A1A20)
-                        }
+                        }.let { base -> if (inRange) base else base.copy(alpha = base.alpha * 0.4f) }
                     )
                     .border(
-                        width = if (isDragged || isTarget || isStretchCell) 1.dp else 0.5.dp,
-                        color = if (isDragged || isTarget || isCurrent || isStretchCell) Color(0xFF00E5FF)
-                                else Color.White.copy(alpha = 0.07f),
+                        width = when {
+                            isDragged || isTarget || isStretchCell -> 1.dp
+                            isRangeEdge -> 2.dp
+                            else -> 0.5.dp
+                        },
+                        color = when {
+                            isDragged || isTarget || isCurrent || isStretchCell -> Color(0xFF00E5FF)
+                            isRangeEdge -> MaterialTheme.colorScheme.secondary
+                            else -> Color.White.copy(alpha = 0.07f)
+                        },
                     )
                     .pointerInput(i, layer.id) {
                         detectDragGestures(
