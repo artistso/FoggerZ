@@ -92,7 +92,9 @@ class CanvasRenderer(
         drainEvents(e)
         GLES30.glClearColor(0.5f, 0.5f, 0.5f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        e.composeAndPresent(sceneProvider(), screenW, screenH, showChecker, viewport.inverseCoeffs())
+        val specs = sceneProvider()
+        TestCard.paintIfPending(e, specs)   // TEMPORARY DIAGNOSTIC (2026-11-28)
+        e.composeAndPresent(specs, screenW, screenH, showChecker, viewport.inverseCoeffs())
     }
 
     private fun drainEvents(e: PaintEngine) {
