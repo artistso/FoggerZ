@@ -6,15 +6,16 @@ import com.foggerz.core.model.Brush
 import java.nio.FloatBuffer
 
 /**
- * Stamps brush dabs directly onto a cel surface using point sprites
+ * Stamps brush dabs directly onto a cel surface as textured quads
  * ([stampDirect]): standard source-over blending, destination-out for the
- * eraser. Also owns the overlay program used by [blit] to copy one surface
- * into another (clone/preview seeding).
+ * eraser. (Quads, not point sprites: quad rasterization is the same path
+ * the compositor uses everywhere else in this engine.) Also owns the
+ * overlay program used by [blit] to copy one surface into another.
  */
 class BrushRenderer(context: Context) {
     private val program = linkProgram(
-        context.readAsset("shaders/brush.vert"),
-        context.readAsset("shaders/brush.frag"),
+        context.readAsset("shaders/brush_quad.vert"),
+        context.readAsset("shaders/brush_quad.frag"),
     )
     private val uCanvasSize = GLES30.glGetUniformLocation(program, "uCanvasSize")
     private val uColor = GLES30.glGetUniformLocation(program, "uColor")
@@ -29,7 +30,7 @@ class BrushRenderer(context: Context) {
 
     private val vbo: Int
     private val quadVbo: Int
-    private var cpuBuffer: FloatBuffer = directFloatBuffer(INITIAL_DABS * FLOATS_PER_DAB)
+    private var cpuBuffer: FloatBuffer = directFloatBuffer(INITIAL_DABS * VERTS_PER_DAB * FLOATS_PER_VERTEX)
 
     init {
         val ids = IntArray(2)
@@ -80,22 +81,27 @@ class BrushRenderer(context: Context) {
 
         ensureCapacity(dabs.size)
         cpuBuffer.clear()
+        // Two triangles per dab; per-vertex: center, size, angle, flow, corner.
         for (d in dabs) {
-            cpuBuffer.put(d.center.x)
-            cpuBuffer.put(d.center.y)
-            cpuBuffer.put(d.size)
-            cpuBuffer.put(d.rotationRad)
-            cpuBuffer.put(d.flow)
+            for (c in CORNERS) {
+                cpuBuffer.put(d.center.x)
+                cpuBuffer.put(d.center.y)
+                cpuBuffer.put(d.size)
+                cpuBuffer.put(d.rotationRad)
+                cpuBuffer.put(d.flow)
+                cpuBuffer.put(c[0])
+                cpuBuffer.put(c[1])
+            }
         }
         cpuBuffer.position(0)
 
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glBufferData(
-            GLES30.GL_ARRAY_BUFFER, dabs.size * FLOATS_PER_DAB * Float.SIZE_BYTES,
+            GLES30.GL_ARRAY_BUFFER, dabs.size * VERTS_PER_DAB * FLOATS_PER_VERTEX * Float.SIZE_BYTES,
             cpuBuffer, GLES30.GL_DYNAMIC_DRAW,
         )
 
-        val stride = FLOATS_PER_DAB * Float.SIZE_BYTES
+        val stride = FLOATS_PER_VERTEX * Float.SIZE_BYTES
         GLES30.glEnableVertexAttribArray(0) // aCenter
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, stride, 0)
         GLES30.glEnableVertexAttribArray(1) // aSize
@@ -104,13 +110,16 @@ class BrushRenderer(context: Context) {
         GLES30.glVertexAttribPointer(2, 1, GLES30.GL_FLOAT, false, stride, 3 * Float.SIZE_BYTES)
         GLES30.glEnableVertexAttribArray(3) // aFlow
         GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 4 * Float.SIZE_BYTES)
+        GLES30.glEnableVertexAttribArray(4) // aCorner
+        GLES30.glVertexAttribPointer(4, 2, GLES30.GL_FLOAT, false, stride, 5 * Float.SIZE_BYTES)
 
-        GLES30.glDrawArrays(GLES30.GL_POINTS, 0, dabs.size)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dabs.size * VERTS_PER_DAB)
 
         GLES30.glDisableVertexAttribArray(0)
         GLES30.glDisableVertexAttribArray(1)
         GLES30.glDisableVertexAttribArray(2)
         GLES30.glDisableVertexAttribArray(3)
+        GLES30.glDisableVertexAttribArray(4)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         GLES30.glDisable(GLES30.GL_BLEND)
     }
@@ -144,7 +153,7 @@ class BrushRenderer(context: Context) {
     }
 
     private fun ensureCapacity(dabCount: Int) {
-        val needed = dabCount * FLOATS_PER_DAB
+        val needed = dabCount * VERTS_PER_DAB * FLOATS_PER_VERTEX
         if (cpuBuffer.capacity() < needed) {
             cpuBuffer = directFloatBuffer(needed * 2)
         }
@@ -157,7 +166,14 @@ class BrushRenderer(context: Context) {
     }
 
     private companion object {
-        const val FLOATS_PER_DAB = 5   // x, y, size, angle, flow
+        const val FLOATS_PER_VERTEX = 7   // center.xy, size, angle, flow, corner.xy
+        const val VERTS_PER_DAB = 6       // two triangles
         const val INITIAL_DABS = 1024
+
+        /** Quad corners for the two dab triangles, in [-1,1] dab space. */
+        val CORNERS: Array<FloatArray> = arrayOf(
+            floatArrayOf(-1f, -1f), floatArrayOf(1f, -1f), floatArrayOf(-1f, 1f),
+            floatArrayOf(-1f, 1f), floatArrayOf(1f, -1f), floatArrayOf(1f, 1f),
+        )
     }
 }
