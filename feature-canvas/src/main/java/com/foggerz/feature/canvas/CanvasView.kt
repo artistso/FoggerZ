@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
+import com.foggerz.core.common.CanvasShape
+import com.foggerz.core.common.CanvasShapeGeometry
 import com.foggerz.core.common.Vec2
 import com.foggerz.core.common.ViewportTransform
 import com.foggerz.core.common.lerp
@@ -366,6 +368,9 @@ class CanvasView(
 
     /** The LINE orb's shape tools: when not FREE, a drag commits a shape stroke. */
     var shapeMode: ShapeMode = ShapeMode.FREE
+
+    /** Paper shape: when CIRCLE, stroke samples are clamped to the inscribed circle. */
+    var canvasShape: CanvasShape = CanvasShape.SQUARE
     private var shapeStart: Vec2? = null
 
     // Cached previous positions of the two navigation pointers (by pointer id).
@@ -391,7 +396,17 @@ class CanvasView(
                 p = event.getPressure(idx).coerceIn(0f, 1f)
             }
             val pressure = if (p <= 0f) 0.5f else p
-            return InputSample(toCanvas(x, y), pressure, event.eventTime)
+            val raw = toCanvas(x, y)
+            val pt = if (canvasShape == CanvasShape.CIRCLE) {
+                val c = CanvasShapeGeometry.clampPoint(
+                    raw.x.toDouble(), raw.y.toDouble(),
+                    canvasW.toDouble(), canvasH.toDouble(), CanvasShape.CIRCLE,
+                )
+                Vec2(c.x.toFloat(), c.y.toFloat())
+            } else {
+                raw
+            }
+            return InputSample(pt, pressure, event.eventTime)
         }
 
         when (event.actionMasked) {
