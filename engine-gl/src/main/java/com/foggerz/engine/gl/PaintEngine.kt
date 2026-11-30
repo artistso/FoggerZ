@@ -49,6 +49,8 @@ class PaintEngine(
      * cel after each batch — the same writePixels path the flood fill uses.
      */
     private var strokePixels: IntArray? = null
+    private var radiusGuard: RadiusContinuityGuard? = null
+    private var dabIndex: Int = 0
     private val dirty = DirtyRegion()
 
     /** Undo/redo history for committed strokes (and future structural edits). */
@@ -89,6 +91,8 @@ class PaintEngine(
     fun beginStroke(surfaceId: Long, brush: Brush, color: RgbaColor, first: InputSample) {
         val cel = getOrCreateSurface(surfaceId)
         activeStroke = StrokeProcessor(brush)
+        radiusGuard = RadiusContinuityGuard(size = brush.sizePx)
+        dabIndex = 0
         strokeCel = cel
         strokeCelId = surfaceId
         strokeBrush = brush
@@ -139,6 +143,8 @@ class PaintEngine(
         strokeBrush = null
         strokeBeforeFull = null
         strokePixels = null
+        radiusGuard = null
+        dabIndex = 0
     }
 
     /** Copies the [rect] region (GL bottom-up coords) out of a full-cel pixel buffer. */
@@ -217,8 +223,19 @@ class PaintEngine(
         val brush = strokeBrush ?: return
         val cel = strokeCel ?: return
         val px = strokePixels ?: return
-        for (d in dabs) dirty.addCircle(d.center.x, d.center.y, d.size)
-        CpuBrush.stamp(px, canvasWidth, canvasHeight, brush, strokeColor, dabs)
+        // Brush Engine V2 radius continuity guard: no implausible size jumps.
+        val guard = radiusGuard
+        val guarded = if (guard == null) {
+            dabs
+        } else {
+            dabs.map { d ->
+                val out = guard.apply(d, strokeStart = dabIndex == 0)
+                dabIndex++
+                out
+            }
+        }
+        for (d in guarded) dirty.addCircle(d.center.x, d.center.y, d.size)
+        CpuBrush.stamp(px, canvasWidth, canvasHeight, brush, strokeColor, guarded)
         uploadStrokeDirty(cel)
     }
 
