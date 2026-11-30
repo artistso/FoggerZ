@@ -78,8 +78,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.sp
@@ -260,6 +267,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var deckOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
     var allRings by remember { mutableStateOf(false) }
+    var stageSize by remember { mutableStateOf(IntSize.Zero) }
     val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
@@ -289,7 +297,60 @@ fun StudioScreen(state: StudioState = viewModel()) {
         }
 
         // Stage: glass frame, canvas, radial ring, edge orbs + fans.
-        Box(Modifier.weight(1f).padding(horizontal = 10.dp).testTag("glass_horizon_workspace")) {
+        // Ring taps are handled HERE, in the Initial pass: a down that lands
+        // on a ring slot is consumed (select + scrub); any other down is
+        // left unconsumed so it reaches the AndroidView canvas below. The
+        // ring composable itself carries no pointer input — a full-size
+        // pointerInput overlay starves the AndroidView of touches.
+        Box(
+            Modifier.weight(1f).padding(horizontal = 10.dp).testTag("glass_horizon_workspace")
+                .onSizeChanged { stageSize = it }
+                .pointerInput(stageSize, state.scene.frameCount, state.currentFrame, allRings) {
+                    val marginPx = 40.dp.toPx()
+                    val hugPx = 16.dp.toPx()
+                    val gapPx = 30.dp.toPx()
+                    val hitRadius = 26.dp.toPx()
+                    val plan = ringPlanFor(stageSize, state.scene.frameCount, marginPx, hugPx, gapPx)
+                    val slots = visibleSlots(plan, allRings, focusRingOf(plan, state.currentFrame))
+                    fun nearest(pos: Offset): RingSlot? {
+                        var best: RingSlot? = null
+                        var bestD = Float.MAX_VALUE
+                        for (s in slots) {
+                            val dx = s.x - pos.x
+                            val dy = s.y - pos.y
+                            val d = dx * dx + dy * dy
+                            if (d < bestD) { bestD = d; best = s }
+                        }
+                        return if (best != null && bestD <= hitRadius * hitRadius) best else null
+                    }
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull() ?: continue
+                            if (!change.changedToDownIgnoreConsumed()) continue
+                            val slot = nearest(change.position) ?: continue // not a slot: canvas gets the touch
+                            change.consume()
+                            state.setFrame(slot.index)
+                            canvasView?.requestRender()
+                            var up = false
+                            while (!up) {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                val ch = ev.changes.firstOrNull() ?: break
+                                if (!ch.pressed) {
+                                    ch.consume()
+                                    up = true
+                                } else if (ch.positionChanged()) {
+                                    ch.consume()
+                                    nearest(ch.position)?.let {
+                                        state.setFrame(it.index)
+                                        canvasView?.requestRender()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+        ) {
             GlassPanel(palette, Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                                         AndroidView(
@@ -346,7 +407,6 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         state = state,
                         palette = palette,
                         allRings = allRings,
-                        onFrame = { f -> state.setFrame(f); canvasView?.requestRender() },
                         modifier = Modifier.fillMaxSize(),
                     )
 
