@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     alias(libs.plugins.android.application)
@@ -115,6 +116,113 @@ dependencies {
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+}
+
+// --- Architecture guardrails (AGENTS.md §3) ----------------------------------
+// These gates exist so no agent (or human) can silently revert this app to
+// the ProCraft app's UI, a boilerplate shell, or a WebView: they run inside
+// assembleDebug/assembleRelease, which CI already builds. Do not delete,
+// disable, or bypass them — see AGENTS.md.
+
+// Gate 1: the merged manifest must keep com.foggerz.studio.MainActivity as
+// the MAIN/LAUNCHER entry and carry no ProCraft-app references.
+tasks.register("verifyFoggerzManifest") {
+    group = "verification"
+    description = "Fails if the merged manifest loses the Foggerz launcher or gains ProCraft-app references."
+    dependsOn("processDebugMainManifest")
+    doLast {
+        val buildDir = layout.buildDirectory.get().asFile
+        val candidates = listOf(
+            "intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml",
+            "intermediates/merged_manifests/debug/processDebugMainManifest/AndroidManifest.xml",
+        ).map { File(buildDir, it) }
+        val manifestFile = candidates.firstOrNull { it.exists() }
+            ?: buildDir.walkTopDown().firstOrNull {
+                it.isFile && it.name == "AndroidManifest.xml" && it.path.contains("merged_manifest")
+            }
+            ?: throw GradleException("Merged AndroidManifest.xml not found under $buildDir")
+        val xml = manifestFile.readText()
+        val required = listOf(
+            "com.foggerz.studio",
+            "MainActivity",
+            "android.intent.action.MAIN",
+            "android.intent.category.LAUNCHER",
+        )
+        for (entry in required) {
+            if (!xml.contains(entry)) {
+                throw GradleException(
+                    "ARCHITECTURE VIOLATION: merged manifest is missing '$entry'. " +
+                        "The launcher must stay com.foggerz.studio.MainActivity (Glass Horizon). See AGENTS.md."
+                )
+            }
+        }
+        val forbidden = listOf("io.github.artcraftandroid", "procraft")
+        for (entry in forbidden) {
+            if (xml.contains(entry, ignoreCase = true)) {
+                throw GradleException(
+                    "ARCHITECTURE VIOLATION: merged manifest contains forbidden reference '$entry'. " +
+                        "The ProCraft app (android/) must never become this app's UI. See AGENTS.md."
+                )
+            }
+        }
+        println("PASS [verifyFoggerzManifest]: launcher is com.foggerz.studio.MainActivity, no ProCraft-app references.")
+    }
+}
+
+// Gate 2: Foggerz module sources must not import the ProCraft app's package
+// or any WebView API (the InkFrame port is native — no HTML, no WebView).
+tasks.register("verifyFoggerzSourceImports") {
+    group = "verification"
+    description = "Fails if Foggerz sources import io.github.artcraftandroid.* or android.webkit.*."
+    doLast {
+        val modules = listOf(
+            "app", "core-common", "core-model", "engine-gl",
+            "feature-canvas", "feature-timeline", "feature-layers",
+        )
+        val forbidden = listOf(
+            Regex("""import\s+io\.github\.artcraftandroid\."""),
+            Regex("""import\s+android\.webkit\."""),
+        )
+        val violations = mutableListOf<String>()
+        for (module in modules) {
+            val srcDir = rootProject.file("$module/src/main")
+            if (!srcDir.exists()) continue
+            srcDir.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { ktFile ->
+                    ktFile.readLines().forEachIndexed { i, line ->
+                        val trimmed = line.trim()
+                        if (trimmed.startsWith("import ")) {
+                            for (pattern in forbidden) {
+                                if (pattern.containsMatchIn(trimmed)) {
+                                    violations.add("${ktFile.path}:${i + 1} -> $trimmed")
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "ARCHITECTURE VIOLATION: Foggerz sources must not import the ProCraft app " +
+                    "package or WebView APIs:\n" + violations.joinToString("\n")
+            )
+        }
+        println("PASS [verifyFoggerzSourceImports]: zero forbidden imports in Foggerz modules.")
+    }
+}
+
+tasks.register("verifyFoggerzArchitecture") {
+    group = "verification"
+    description = "Runs all Foggerz architecture guardrail gates."
+    dependsOn("verifyFoggerzManifest", "verifyFoggerzSourceImports")
+}
+
+// Enforce automatically on every APK build (debug + release).
+tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" }.configureEach {
+    dependsOn("verifyFoggerzArchitecture")
 }
 
 // --- Google Play publishing (Triple-T Gradle Play Publisher) ----------------
