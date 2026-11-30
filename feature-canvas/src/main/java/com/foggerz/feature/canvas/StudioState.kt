@@ -201,13 +201,15 @@ class StudioState : ViewModel() {
             canRedo = e.canRedo
             onUiInvalidate?.invoke()
         }
+        e.drawListProvider = { buildDrawList() }
         e.onStrokeStats = { stats ->
             lastStrokeProbe = stats
             logEvent(
                 "stroke: ${stats.dabCount} dabs, rect ${stats.dirtyW}x${stats.dirtyH}" +
                     " @ ${stats.dirtyX},${stats.dirtyY}, texture non-transparent" +
                     " ${stats.beforeNonTransparent} -> ${stats.afterNonTransparent}" +
-                    " (of ${stats.sampledPixels} sampled)",
+                    " (of ${stats.sampledPixels} sampled), flattened composite" +
+                    " non-transparent ${stats.flattenNonTransparent}",
             )
         }
     }
@@ -235,7 +237,7 @@ class StudioState : ViewModel() {
         val probeJson = if (probe == null) "null" else
             "{\"dabs\": ${probe.dabCount}, \"dirtyRect\": [${probe.dirtyX}, ${probe.dirtyY}, " +
                 "${probe.dirtyW}, ${probe.dirtyH}], \"beforeNonTransparent\": ${probe.beforeNonTransparent}, " +
-                "\"afterNonTransparent\": ${probe.afterNonTransparent}, \"sampledPixels\": ${probe.sampledPixels}}"
+                "\"afterNonTransparent\": ${probe.afterNonTransparent}, \"sampledPixels\": ${probe.sampledPixels}, \"flattenNonTransparent\": ${probe.flattenNonTransparent}}"
         val events = sessionLog.joinToString(", ") { "\"${it.jsonEsc()}\"" }
         return "{\n" +
             "  \"app\": \"FoggerZ\",\n" +
@@ -255,7 +257,7 @@ class StudioState : ViewModel() {
         val probeMd = if (probe == null) "none yet" else
             "${probe.dabCount} dabs, rect ${probe.dirtyW}x${probe.dirtyH} @ ${probe.dirtyX},${probe.dirtyY}, " +
                 "texture non-transparent ${probe.beforeNonTransparent} -> ${probe.afterNonTransparent} " +
-                "(of ${probe.sampledPixels} sampled)"
+                "(of ${probe.sampledPixels} sampled), flattened composite non-transparent ${probe.flattenNonTransparent}"
         val events = sessionLog.joinToString("\n") { "- $it" }
         return "# FoggerZ session report\n\n" +
             "- Frame ${currentFrame + 1}/${scene.frameCount} · ${project.canvas.fps} fps\n" +
