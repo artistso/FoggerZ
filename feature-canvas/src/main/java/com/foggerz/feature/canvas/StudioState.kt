@@ -490,6 +490,14 @@ class StudioState : ViewModel() {
         currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
     }
 
+    /** Timeline-workspace H−/H+: adjusts the current cel's hold by [delta]. */
+    fun adjustCurrentHold(delta: Int) {
+        val span = exposureSpan(currentFrame)
+        if (!setExposure(currentFrame, (span + delta).coerceIn(1, 64))) {
+            statusMessage = "No cel at this frame to hold"
+        }
+    }
+
     /** Holds the current drawing [holdFrames] longer by inserting frames after it. */
     fun extendExposure(holdFrames: Int = 1) {
         updateScene { TimelineOps.extendExposure(it, currentFrame, holdFrames) }
