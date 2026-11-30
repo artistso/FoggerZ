@@ -83,6 +83,7 @@ class StudioState : ViewModel() {
 
     /** Saves the active layer's rhythm as a new recipe (sanitized + uniquified). */
     fun saveCurrentAsRecipe() {
+        logEvent("rhythm saved as recipe")
         val values = RadialRecipes.minimalPeriod(currentRhythmValues())
         if (values.isEmpty()) {
             statusMessage = "No cels to save as a recipe"
@@ -106,6 +107,7 @@ class StudioState : ViewModel() {
      * shift each change causes.
      */
     fun applyHoldPattern(pattern: RadialPattern) {
+        logEvent("timing pattern applied: ${pattern.label}")
         val layer = activeLayer
         val indices = layer.cels.keys.sorted()
         if (indices.isEmpty()) return
@@ -199,6 +201,70 @@ class StudioState : ViewModel() {
             canRedo = e.canRedo
             onUiInvalidate?.invoke()
         }
+        e.onStrokeStats = { stats ->
+            lastStrokeProbe = stats
+            logEvent(
+                "stroke: ${stats.dabCount} dabs, rect ${stats.dirtyW}x${stats.dirtyH}" +
+                    " @ ${stats.dirtyX},${stats.dirtyY}, texture non-transparent" +
+                    " ${stats.beforeNonTransparent} -> ${stats.afterNonTransparent}" +
+                    " (of ${stats.sampledPixels} sampled)",
+            )
+        }
+    }
+
+    /** Canvas paper shape (the web app's CIRCLE / SQUARE toggle). */
+    var canvasShape by mutableStateOf(com.foggerz.core.common.CanvasShape.SQUARE)
+
+    /** Stats of the most recent stroke, from the engine (see PaintEngine.StrokeStats). */
+    @Volatile var lastStrokeProbe: PaintEngine.StrokeStats? = null
+
+    /** Session event log for the exportable report (newest last, capped). */
+    val sessionLog = mutableStateListOf<String>()
+
+    fun logEvent(text: String) {
+        sessionLog += text
+        while (sessionLog.size > 200) sessionLog.removeAt(0)
+    }
+
+    private fun String.jsonEsc(): String =
+        replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+
+    /** The full session report as JSON (Steven's exportable debug report). */
+    fun reportJson(): String {
+        val probe = lastStrokeProbe
+        val probeJson = if (probe == null) "null" else
+            "{\"dabs\": ${probe.dabCount}, \"dirtyRect\": [${probe.dirtyX}, ${probe.dirtyY}, " +
+                "${probe.dirtyW}, ${probe.dirtyH}], \"beforeNonTransparent\": ${probe.beforeNonTransparent}, " +
+                "\"afterNonTransparent\": ${probe.afterNonTransparent}, \"sampledPixels\": ${probe.sampledPixels}}"
+        val events = sessionLog.joinToString(", ") { "\"${it.jsonEsc()}\"" }
+        return "{\n" +
+            "  \"app\": \"FoggerZ\",\n" +
+            "  \"frame\": ${currentFrame + 1}, \"frames\": ${scene.frameCount}, \"fps\": ${project.canvas.fps},\n" +
+            "  \"canvas\": {\"width\": ${project.canvas.widthPx}, \"height\": ${project.canvas.heightPx}, \"shape\": \"${canvasShape.name}\"},\n" +
+            "  \"layers\": ${scene.layers.size}, \"celsActiveLayer\": ${activeLayer.cels.size},\n" +
+            "  \"brush\": \"${brush.name.jsonEsc()}\", \"brushSize\": ${brush.sizePx}, \"theme\": \"${glassTheme.name}\",\n" +
+            "  \"undo\": $canUndo, \"redo\": $canRedo,\n" +
+            "  \"lastStroke\": $probeJson,\n" +
+            "  \"events\": [$events]\n" +
+            "}"
+    }
+
+    /** The same session report as Markdown. */
+    fun reportMarkdown(): String {
+        val probe = lastStrokeProbe
+        val probeMd = if (probe == null) "none yet" else
+            "${probe.dabCount} dabs, rect ${probe.dirtyW}x${probe.dirtyH} @ ${probe.dirtyX},${probe.dirtyY}, " +
+                "texture non-transparent ${probe.beforeNonTransparent} -> ${probe.afterNonTransparent} " +
+                "(of ${probe.sampledPixels} sampled)"
+        val events = sessionLog.joinToString("\n") { "- $it" }
+        return "# FoggerZ session report\n\n" +
+            "- Frame ${currentFrame + 1}/${scene.frameCount} · ${project.canvas.fps} fps\n" +
+            "- Canvas ${project.canvas.widthPx}x${project.canvas.heightPx} · shape ${canvasShape.name}\n" +
+            "- Layers ${scene.layers.size} · cels on active layer ${activeLayer.cels.size}\n" +
+            "- Brush ${brush.name} · size ${brush.sizePx} · theme ${glassTheme.name}\n" +
+            "- Undo $canUndo · redo $canRedo\n" +
+            "- Last stroke: $probeMd\n\n" +
+            "## Events\n\n$events\n"
     }
 
     /**
@@ -492,6 +558,7 @@ class StudioState : ViewModel() {
 
     /** Timeline-workspace H−/H+: adjusts the current cel's hold by [delta]. */
     fun adjustCurrentHold(delta: Int) {
+        logEvent("hold adjusted by $delta")
         val span = exposureSpan(currentFrame)
         if (!setExposure(currentFrame, (span + delta).coerceIn(1, 64))) {
             statusMessage = "No cel at this frame to hold"
