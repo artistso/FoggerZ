@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
+import com.foggerz.core.common.CanvasShape
 import com.foggerz.core.model.BrushAdjustments
 import com.foggerz.core.model.Project
 import com.foggerz.core.model.OnionSkinSettings
@@ -217,6 +218,29 @@ fun StudioScreen(state: StudioState = viewModel()) {
         if (format != null) runExport(format, uri)
     }
 
+    val reportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(state.reportJson().toByteArray()) }
+            }
+            state.statusMessage = "Report saved (JSON)"
+            state.logEvent("report exported as JSON")
+        }
+    }
+    val reportMdLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(state.reportMarkdown().toByteArray()) }
+            }
+            state.statusMessage = "Report saved (Markdown)"
+            state.logEvent("report exported as Markdown")
+        }
+    }
+
     val doExport: (ExportManager.ExportFormat) -> Unit = { format ->
         showExportDialog = false
         pendingExportFormat = format
@@ -347,6 +371,19 @@ fun StudioScreen(state: StudioState = viewModel()) {
             GlassChip("CENTER", false, palette, { canvasView?.fitToScreen() })
             GlassChip("ALL RINGS", allRings, palette, { allRings = !allRings })
             GlassChip("TIMING", timingOpen, palette, { timingOpen = !timingOpen })
+            GlassChip(
+                if (state.canvasShape == CanvasShape.CIRCLE) "\u25CB CIRCLE" else "\u25A1 SQUARE",
+                false, palette,
+                {
+                    state.canvasShape = if (state.canvasShape == CanvasShape.CIRCLE) {
+                        CanvasShape.SQUARE
+                    } else {
+                        CanvasShape.CIRCLE
+                    }
+                    state.logEvent("canvas shape: ${state.canvasShape.name}")
+                    canvasView?.requestRender()
+                },
+            )
         }
 
         // Stage: glass frame, canvas, radial ring, edge orbs + fans.
@@ -363,7 +400,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     val hugPx = 16.dp.toPx()
                     val gapPx = 30.dp.toPx()
                     val hitRadius = 26.dp.toPx()
-                    val plan = ringPlanFor(stageSize, state.scene.frameCount, marginPx, hugPx, gapPx)
+                    val plan = ringPlanFor(stageSize, state.scene.frameCount, marginPx, hugPx, gapPx, state.canvasShape)
                     val slots = visibleSlots(plan, allRings, focusRingOf(plan, state.currentFrame))
                     fun nearest(pos: Offset): RingSlot? {
                         var best: RingSlot? = null
@@ -384,6 +421,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             val slot = nearest(change.position) ?: continue // not a slot: canvas gets the touch
                             change.consume()
                             state.setFrame(slot.index)
+                            state.logEvent("frame -> ${slot.index + 1} (ring tap)")
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             canvasView?.requestRender()
                             var up = false
@@ -398,6 +436,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                                     nearest(ch.position)?.let {
                                         if (it.index != state.currentFrame) {
                                             state.setFrame(it.index)
+                                            state.logEvent("frame -> ${it.index + 1} (ring scrub)")
                                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                             canvasView?.requestRender()
                                         }
@@ -457,13 +496,17 @@ fun StudioScreen(state: StudioState = viewModel()) {
                                 }
                             }
                         },
-                        update = { view -> view.shapeMode = state.shapeMode },
+                        update = { view ->
+                            view.shapeMode = state.shapeMode
+                            view.canvasShape = state.canvasShape
+                        },
                         modifier = Modifier.fillMaxSize().padding(40.dp),
                     )
                     RadialRing(
                         state = state,
                         palette = palette,
                         allRings = allRings,
+                        shape = state.canvasShape,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -546,8 +589,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     if (expandedOrb == "ACTIONS") {
                         OrbFan(
                             kids = listOf(
-                                FanKid("UNDO", false) { canvasView?.undo(); expandedOrb = null },
-                                FanKid("REDO", false) { canvasView?.redo(); expandedOrb = null },
+                                FanKid("UNDO", false) { canvasView?.undo(); state.logEvent("undo"); expandedOrb = null },
+                                FanKid("REDO", false) { canvasView?.redo(); state.logEvent("redo"); expandedOrb = null },
+                                FanKid("REPORT .JSON", false) { reportJsonLauncher.launch("foggerz-report.json"); expandedOrb = null },
+                                FanKid("REPORT .MD", false) { reportMdLauncher.launch("foggerz-report.md"); expandedOrb = null },
                                 FanKid("OPEN", false) { onOpen(); expandedOrb = null },
                                 FanKid("SAVE", false) { onSave(); expandedOrb = null },
                                 FanKid("EXPORT", false) { showExportDialog = true; expandedOrb = null },
@@ -647,15 +692,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
             Spacer(Modifier.weight(1f))
             GlassChip("LAYERS", layersOpen, palette, { layersOpen = !layersOpen })
             GlassChip("REPORT", false, palette, {
-                clipboard.setText(
-                    AnnotatedString(
-                        "FoggerZ · frame ${state.currentFrame + 1}/${state.scene.frameCount}" +
-                            " · ${state.scene.layers.size} layers · ${state.project.canvas.fps} fps" +
-                            " · brush ${state.brush.name} · theme ${state.glassTheme.name}" +
-                            " · cels ${state.activeLayer.cels.size} · undo ${state.canUndo}",
-                    ),
-                )
-                state.statusMessage = "Report copied"
+                clipboard.setText(AnnotatedString(state.reportJson()))
+                state.statusMessage = "Report copied (JSON)"
             })
         }
     }
