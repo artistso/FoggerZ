@@ -64,6 +64,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
 import com.foggerz.core.model.BrushAdjustments
+import com.foggerz.core.model.Project
 import com.foggerz.core.model.OnionSkinSettings
 import com.foggerz.core.model.Hsv
 import com.foggerz.core.model.RgbaColor
@@ -114,6 +115,9 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var canvasView by remember { mutableStateOf<CanvasView?>(null) }
     val context = LocalContext.current
     val resolver = context.contentResolver
+    // Autosave session slot (see the autosave effects below the theme ones).
+    val autosaveFile = remember { java.io.File(context.filesDir, "autosave.foggerz") }
+    var lastAutosaved by remember { mutableStateOf<Project?>(null) }
 
     // --- Save the project via SAF (system "create document" picker) ---
     val saveLauncher = rememberLauncherForActivityResult(
@@ -150,6 +154,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
                 state.setBusy(false)
                 result.fold(
                     onSuccess = { loaded ->
+                        autosaveFile.delete()
+                        lastAutosaved = null
                         state.replaceProject(loaded)
                         view.requestRender()
                         state.statusMessage = "Opened \u201c${loaded.name}\u201d"
@@ -278,6 +284,51 @@ fun StudioScreen(state: StudioState = viewModel()) {
     LaunchedEffect(state.glassTheme) {
         context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
             .edit().putString("glass_theme", state.glassTheme.name).apply()
+    }
+
+    // --- Autosave + prefs (web autosave.js semantics, native) ----------------
+    // Session slot: filesDir/autosave.foggerz, written debounced after edits
+    // and flushed on pause; restored once at startup; cleared by NEW / OPEN.
+    LaunchedEffect(Unit) {
+        // Restore brush + color prefs.
+        val prefs = context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
+        prefs.getString("brush_id", null)?.let { id ->
+            DefaultBrushes.all.firstOrNull { it.id == id }?.let { state.brush = it }
+        }
+        if (prefs.contains("color_argb")) {
+            state.color = RgbaColor.fromArgb(prefs.getInt("color_argb", 0))
+        }
+        // Restore the autosaved session, if one exists.
+        if (autosaveFile.exists()) {
+            var view: CanvasView? = null
+            var tries = 0
+            while (view == null && tries < 50) {
+                view = canvasView
+                if (view == null) { kotlinx.coroutines.delay(100); tries++ }
+            }
+            view?.loadProject(autosaveFile) { result ->
+                result.onSuccess { restored ->
+                    state.replaceProject(restored)
+                    lastAutosaved = restored
+                    state.statusMessage = "Session restored (autosave)"
+                }
+            }
+        }
+    }
+    LaunchedEffect(state.brush, state.color) {
+        context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("brush_id", state.brush.id)
+            .putInt("color_argb", state.color.toArgb())
+            .apply()
+    }
+    LaunchedEffect(state.project) {
+        if (state.project === lastAutosaved) return@LaunchedEffect
+        kotlinx.coroutines.delay(1500)
+        val snapshot = state.project
+        canvasView?.saveProject(snapshot, autosaveFile) { result ->
+            if (result.isSuccess) lastAutosaved = snapshot
+        }
     }
 
     Column(Modifier.fillMaxSize().background(palette.backdropBrush).testTag("glass_horizon_root")) {
@@ -495,6 +546,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
                                 FanKid("SAVE", false) { onSave(); expandedOrb = null },
                                 FanKid("EXPORT", false) { showExportDialog = true; expandedOrb = null },
                                 FanKid("NEW", false) {
+                                    autosaveFile.delete()
+                                    lastAutosaved = null
                                     state.replaceProject(StudioState.newProject())
                                     canvasView?.resetForNewDocument()
                                     expandedOrb = null
@@ -605,7 +658,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> canvasView?.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    canvasView?.saveProject(state.project, autosaveFile) { }
+                    canvasView?.onPause()
+                }
                 Lifecycle.Event.ON_RESUME -> canvasView?.onResume()
                 else -> {}
             }
