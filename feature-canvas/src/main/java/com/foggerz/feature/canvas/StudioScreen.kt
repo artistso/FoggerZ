@@ -273,7 +273,9 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var deckOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
     var allRings by remember { mutableStateOf(false) }
+    var statementOpen by remember { mutableStateOf(false) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
@@ -382,6 +384,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             val slot = nearest(change.position) ?: continue // not a slot: canvas gets the touch
                             change.consume()
                             state.setFrame(slot.index)
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             canvasView?.requestRender()
                             var up = false
                             while (!up) {
@@ -393,8 +396,11 @@ fun StudioScreen(state: StudioState = viewModel()) {
                                 } else if (ch.positionChanged()) {
                                     ch.consume()
                                     nearest(ch.position)?.let {
-                                        state.setFrame(it.index)
-                                        canvasView?.requestRender()
+                                        if (it.index != state.currentFrame) {
+                                            state.setFrame(it.index)
+                                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                            canvasView?.requestRender()
+                                        }
                                     }
                                 }
                             }
@@ -602,14 +608,22 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             LayersPanel(state, palette) { canvasView?.requestRender() }
                         }
                     }
+                    if (statementOpen) {
+                        Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
+                            CreatorStatementPanel(palette) { statementOpen = false }
+                        }
+                    }
                 }
             }
         }
 
         // Deck status strip (STUDIO · STEVEN).
         if (deckOpen) {
-            Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                 DeckStatus(state, palette)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    GlassChip("STATEMENT", statementOpen, palette, { statementOpen = !statementOpen })
+                }
             }
         }
 
