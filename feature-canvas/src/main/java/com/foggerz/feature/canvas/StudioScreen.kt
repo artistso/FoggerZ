@@ -79,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.sp
@@ -271,7 +272,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
             .edit().putString("glass_theme", state.glassTheme.name).apply()
     }
 
-    Column(Modifier.fillMaxSize().background(palette.backdropBrush)) {
+    Column(Modifier.fillMaxSize().background(palette.backdropBrush).testTag("glass_horizon_root")) {
         // Top tabs + pill bar.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -288,7 +289,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
         }
 
         // Stage: glass frame, canvas, radial ring, edge orbs + fans.
-        Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        Box(Modifier.weight(1f).padding(horizontal = 10.dp).testTag("glass_horizon_workspace")) {
             GlassPanel(palette, Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                                         AndroidView(
