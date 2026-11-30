@@ -1,6 +1,7 @@
 package com.foggerz.feature.canvas
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -20,6 +21,8 @@ import com.foggerz.core.model.RecentColors
 import com.foggerz.core.model.RgbaColor
 import com.foggerz.core.model.Scene
 import com.foggerz.core.model.RadialPattern
+import com.foggerz.core.model.RadialRecipes
+import com.foggerz.core.model.TimingRecipe
 import com.foggerz.core.model.RadialPatterns
 import com.foggerz.core.model.TimelineOps
 import com.foggerz.engine.gl.PaintEngine
@@ -60,6 +63,41 @@ class StudioState : ViewModel() {
 
     /** The LINE orb's active drawing mode (freehand / line / rect / ellipse). */
     var shapeMode by mutableStateOf(ShapeMode.FREE)
+
+    /** Timing recipes (radial-timing-recipes.js): seeded with the built-in
+     *  patterns; SAVE RHYTHM in the TIMING panel appends the active layer's
+     *  current rhythm. Session-scoped for now. */
+    val timingRecipes = mutableStateListOf<TimingRecipe>().apply {
+        addAll(RadialPatterns.PATTERNS.map { TimingRecipe(it.id, it.label, it.values) })
+    }
+
+    /** The active layer's current hold rhythm (cel spans in frame order). */
+    fun currentRhythmValues(): List<Int> {
+        val indices = activeLayer.cels.keys.sorted()
+        if (indices.isEmpty()) return emptyList()
+        return indices.mapIndexed { i, frame ->
+            val next = if (i + 1 < indices.size) indices[i + 1] else scene.frameCount
+            RadialPatterns.clampHold(next - frame)
+        }
+    }
+
+    /** Saves the active layer's rhythm as a new recipe (sanitized + uniquified). */
+    fun saveCurrentAsRecipe() {
+        val values = RadialRecipes.minimalPeriod(currentRhythmValues())
+        if (values.isEmpty()) {
+            statusMessage = "No cels to save as a recipe"
+            return
+        }
+        val candidate = TimingRecipe(
+            id = "custom",
+            name = "Custom ${timingRecipes.count { it.id.startsWith("custom") } + 1}",
+            values = values,
+        )
+        val cleaned = RadialRecipes.sanitizeLibrary(timingRecipes + candidate, System.currentTimeMillis())
+        timingRecipes.clear()
+        timingRecipes.addAll(cleaned)
+        statusMessage = "Recipe saved: ${cleaned.last().name} (${values.joinToString(",")})"
+    }
 
     /**
      * Applies a radial hold [pattern] to the active layer's cels: each cel's
