@@ -60,6 +60,41 @@ class PaintEngine(
     var onHistoryChanged: (() -> Unit)? = null
 
     /**
+     * Facts about the most recently finished stroke, captured on the GL thread
+     * for the session report: how many dabs were stamped, the dirty rect in
+     * top-down canvas coordinates, and how many sampled pixels in that rect
+     * were non-transparent BEFORE and AFTER the stroke (the AFTER count is
+     * read back from the cel's GL texture, so it proves what the texture
+     * actually holds, not what was intended).
+     */
+    data class StrokeStats(
+        val dabCount: Int,
+        val dirtyX: Int, val dirtyY: Int, val dirtyW: Int, val dirtyH: Int,
+        val beforeNonTransparent: Int,
+        val afterNonTransparent: Int,
+        val sampledPixels: Int,
+    )
+
+    @Volatile var lastStrokeStats: StrokeStats? = null
+        private set
+
+    /** Invoked on the GL thread at the end of every stroke with its stats. */
+    var onStrokeStats: ((StrokeStats) -> Unit)? = null
+
+    /** Counts sampled pixels with alpha > 0 in an RGBA8 buffer (every 4th pixel). */
+    private fun countNonTransparent(buf: ByteBuffer): Pair<Int, Int> {
+        val dup = buf.duplicate(); dup.position(0)
+        var count = 0; var sampled = 0
+        var i = 3
+        while (i < dup.remaining()) {
+            if ((dup.get(i).toInt() and 0xFF) > 0) count++
+            sampled++
+            i += 16
+        }
+        return count to sampled
+    }
+
+    /**
      * Returns the surface for [id], lazily creating a transparent one on first use.
      * Surface ids are minted by the document layer; the GPU surface is created here on
      * the GL thread the first time it is drawn or composited. Must run on the GL thread.
@@ -135,6 +170,18 @@ class PaintEngine(
                     StrokeCommand(snapshot, restore = ::restorePixels),
                 )
                 onHistoryChanged?.invoke()
+                val (beforeCount, _) = countNonTransparent(before)
+                val (afterCount, sampled) = countNonTransparent(after)
+                val stats = StrokeStats(
+                    dabCount = dabIndex,
+                    dirtyX = topRect.x, dirtyY = topRect.y,
+                    dirtyW = topRect.w, dirtyH = topRect.h,
+                    beforeNonTransparent = beforeCount,
+                    afterNonTransparent = afterCount,
+                    sampledPixels = sampled,
+                )
+                lastStrokeStats = stats
+                onStrokeStats?.invoke(stats)
             }
         }
         activeStroke = null
