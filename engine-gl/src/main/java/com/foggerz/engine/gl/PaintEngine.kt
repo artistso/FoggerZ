@@ -73,6 +73,10 @@ class PaintEngine(
         val beforeNonTransparent: Int,
         val afterNonTransparent: Int,
         val sampledPixels: Int,
+        /** Non-transparent pixels in the flattened composite of the whole
+         *  document right after this stroke (sampled) — splits "pixels are
+         *  in the cel texture" from "the compositor presents them". */
+        val flattenNonTransparent: Int = -1,
     )
 
     @Volatile var lastStrokeStats: StrokeStats? = null
@@ -80,6 +84,9 @@ class PaintEngine(
 
     /** Invoked on the GL thread at the end of every stroke with its stats. */
     var onStrokeStats: ((StrokeStats) -> Unit)? = null
+
+    /** Supplies the document's draw list for the post-stroke flatten probe. */
+    var drawListProvider: (() -> List<LayerDrawSpec>)? = null
 
     /** Counts sampled pixels with alpha > 0 in an RGBA8 buffer (every 4th pixel). */
     private fun countNonTransparent(buf: ByteBuffer): Pair<Int, Int> {
@@ -172,6 +179,18 @@ class PaintEngine(
                 onHistoryChanged?.invoke()
                 val (beforeCount, _) = countNonTransparent(before)
                 val (afterCount, sampled) = countNonTransparent(after)
+                var flattenCount = -1
+                val provider = drawListProvider
+                if (provider != null) {
+                    val argb = renderFrameToArgb(provider())
+                    var fc = 0
+                    var i = 0
+                    while (i < argb.size) {
+                        if ((argb[i] ushr 24) > 0) fc++
+                        i += 16
+                    }
+                    flattenCount = fc
+                }
                 val stats = StrokeStats(
                     dabCount = dabIndex,
                     dirtyX = topRect.x, dirtyY = topRect.y,
@@ -179,6 +198,7 @@ class PaintEngine(
                     beforeNonTransparent = beforeCount,
                     afterNonTransparent = afterCount,
                     sampledPixels = sampled,
+                    flattenNonTransparent = flattenCount,
                 )
                 lastStrokeStats = stats
                 onStrokeStats?.invoke(stats)
