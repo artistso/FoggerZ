@@ -298,6 +298,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var layersOpen by remember { mutableStateOf(false) }
     var allRings by remember { mutableStateOf(false) }
     var statementOpen by remember { mutableStateOf(false) }
+    var colorCustomOpen by remember { mutableStateOf(false) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -364,16 +365,16 @@ fun StudioScreen(state: StudioState = viewModel()) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GlassChip("ENGINE · V2", !brushLabOpen, palette, { brushLabOpen = false })
-            GlassChip("BRUSH LAB", brushLabOpen, palette, { brushLabOpen = true })
+            PuckChip("ENGINE · V2", !brushLabOpen, palette, 0, { brushLabOpen = false })
+            PuckChip("BRUSH LAB", brushLabOpen, palette, 1, { brushLabOpen = true })
             Spacer(Modifier.weight(1f))
-            GlassChip(if (state.isPlaying) "❚❚ PAUSE" else "▶ PLAY", state.isPlaying, palette, { state.togglePlay() })
-            GlassChip("CENTER", false, palette, { canvasView?.fitToScreen() })
-            GlassChip("ALL RINGS", allRings, palette, { allRings = !allRings })
-            GlassChip("TIMING", timingOpen, palette, { timingOpen = !timingOpen })
-            GlassChip(
-                if (state.canvasShape == CanvasShape.CIRCLE) "\u25CB CIRCLE" else "\u25A1 SQUARE",
-                false, palette,
+            PuckChip(if (state.isPlaying) "PAUSE" else "PLAY", state.isPlaying, palette, 2, { state.togglePlay() })
+            PuckChip("CENTER", false, palette, 3, { canvasView?.fitToScreen() })
+            PuckChip("ALL RINGS", allRings, palette, 4, { allRings = !allRings })
+            PuckChip("TIMING", timingOpen, palette, 0, { timingOpen = !timingOpen })
+            PuckChip(
+                if (state.canvasShape == CanvasShape.CIRCLE) "CIRCLE" else "SQUARE",
+                false, palette, 1,
                 {
                     state.canvasShape = if (state.canvasShape == CanvasShape.CIRCLE) {
                         CanvasShape.SQUARE
@@ -528,6 +529,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         OrbButton("COLOR", expandedOrb == "COLOR", palette, {
+                            if (expandedOrb == "COLOR") colorCustomOpen = false
                             expandedOrb = if (expandedOrb == "COLOR") null else "COLOR"
                         })
                         OrbButton("FX", expandedOrb == "FX", palette, {
@@ -626,8 +628,17 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
                     // Fan panels.
                     if (expandedOrb == "COLOR") {
-                        Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp)) {
-                            ColorPanel(state, palette) { canvasView?.requestRender() }
+                        if (colorCustomOpen) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp)) {
+                                ColorPanel(state, palette) { canvasView?.requestRender() }
+                            }
+                        } else {
+                            Box(Modifier.align(Alignment.Center)) {
+                                ColorPuckSpiral(
+                                    state, palette,
+                                    onCustom = { colorCustomOpen = true },
+                                ) { canvasView?.requestRender() }
+                            }
                         }
                     }
                     if (expandedOrb == "FX") {
@@ -678,8 +689,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GlassChip("STUDIO · STEVEN", deckOpen, palette, { deckOpen = !deckOpen })
-            GlassChip("GALLERY", false, palette, { onOpen() })
+            PuckChip("STUDIO · STEVEN", deckOpen, palette, 2, { deckOpen = !deckOpen })
+            PuckChip("GALLERY", false, palette, 3, { onOpen() })
             Spacer(Modifier.weight(1f))
             state.statusMessage?.let { msg ->
                 Text(msg, color = palette.rose, fontSize = 11.sp)
@@ -690,8 +701,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
                 fontSize = 12.sp,
             )
             Spacer(Modifier.weight(1f))
-            GlassChip("LAYERS", layersOpen, palette, { layersOpen = !layersOpen })
-            GlassChip("REPORT", false, palette, {
+            PuckChip("LAYERS", layersOpen, palette, 4, { layersOpen = !layersOpen })
+            PuckChip("REPORT", false, palette, 0, {
                 clipboard.setText(AnnotatedString(state.reportJson()))
                 state.statusMessage = "Report copied (JSON)"
             })
