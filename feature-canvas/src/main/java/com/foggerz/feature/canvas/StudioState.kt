@@ -184,7 +184,7 @@ class StudioState : ViewModel() {
     // --- Engine wiring -------------------------------------------------------
 
     private val surfaceIds = AtomicLong(1L)
-    @Volatile private var engine: PaintEngine? = null
+    @Volatile private var engine: CpuPaintEngine? = null
 
     /** Posted by the engine (GL thread) so the UI can refresh on the main thread. */
     var onUiInvalidate: (() -> Unit)? = null
@@ -195,7 +195,7 @@ class StudioState : ViewModel() {
      * fires on the GL thread, so we marshal the snapshot of flags and let the host repost
      * to the main thread via [onUiInvalidate].
      */
-    fun bindEngine(e: PaintEngine) {
+    fun bindEngine(e: CpuPaintEngine) {
         engine = e
         e.onHistoryChanged = {
             canUndo = e.canUndo
@@ -486,7 +486,7 @@ class StudioState : ViewModel() {
      * source surface into a fresh one. [requestRender] is supplied by the host so the
      * canvas redraws once the clone lands.
      */
-    var postEngineWork: ((block: (PaintEngine) -> Unit) -> Unit)? = null
+    var postEngineWork: ((block: (CpuPaintEngine) -> Unit) -> Unit)? = null
 
     /** A copied/cut cel kept for paste. The pixels stay on its [Cel.surfaceId]. */
     var clipboardCel by mutableStateOf<Cel?>(null)
