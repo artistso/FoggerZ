@@ -369,3 +369,36 @@ and is worth keeping as the line.
 most, because its "frame-by-frame **and keyframe**" hybrid is the closest
 stated model to where FoggerZ's timing suite is heading.
 
+## Survey addendum — the two listings read on-device (2026-12-01)
+
+**AnMotion: 2D Animation Maker** (`com.anmotion.app`, MVPFCTRY LC, free +
+one-time $9.99 premium, 100+ downloads, v1.0.3): frame-by-frame timeline
+with **drag-and-drop frame reorder**; layers with add/duplicate/**merge**/
+lock/reorder; onion skin with adjustable transparency and frame count;
+starter **templates** (walk cycle, jump, explosion); symmetry mirroring;
+paint-bucket **tolerance** control; GIF/MP4 export. AI extras (pose maker,
+colorizer, image-to-video) are its differentiator — not a FoggerZ direction.
+
+**Animate** (`com.animate_app.app`, MobileDev05, free with ads, 10+
+downloads, released 2026-11-30): 17 pressure brushes + a **custom brush
+maker** (spacing, scatter, roundness, pressure), taper/fade, **hold at
+stroke end to snap** into line/circle/shape; multi-track timeline with
+frame holds and drag-to-reorder; **keyframes with easing** (move/scale/
+rotate); **audio track** — add music/sound and time animation to it;
+range playback, loop/ping-pong/once, 8–30 fps; layers with groups, blend
+modes (Multiply/Screen/Add/Overlay), effects, **alpha lock**, and
+**fill-reference tracks** (line art on one track, colour on others);
+per-project palettes + hex entry; autosave; exports MP4/GIF/PNG/sequence/
+sprite sheet incl. 1:1 and 9:16.
+
+### New adopt candidates from these two
+- **Hold-to-snap shapes** at stroke end (FoggerZ has shape tools; the
+  hold gesture is the solved interaction).
+- **Layer merge + lock** (Layers panel has neither yet).
+- **Fill-reference layer role** and **alpha lock** — shading inside line
+  art without new pixels outside it; pairs with the Light Sphere pass.
+- **Audio timing track** — timing to sound; FoggerZ has no audio yet.
+  Larger feature; Steven's call before any build.
+- **Keyframe transform tracks with easing** — larger feature; the
+  dopesheet pattern from Rigster points the same way.
+- **Starter templates** (walk cycle etc.) as sample projects.
