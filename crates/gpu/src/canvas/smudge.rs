@@ -173,14 +173,17 @@ impl WetPipelines {
             ),
         });
         let pass = |entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("resident wet paint"),
-                layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache,
-            })
+            crate::compute_pipeline(
+                device,
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some("resident wet paint"),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache,
+                },
+            )
         };
         let deposit = pass("cs_deposit");
         let deposit_run = pass("cs_deposit_run");
@@ -1033,7 +1036,8 @@ impl Canvas {
     }
 
     /// Room for `count` more smudge uniforms: when the buffer they go in is full, what it holds is
-    /// written to it now (the passes laid with it read that) and the rest start a bigger one.
+    /// written to it now (the passes laid with it read that) and the rest start a bigger one, as far
+    /// as a buffer may be (see `Canvas::buffer_most`; past it, said once).
     pub(super) fn smudge_uniform_room(&mut self, gpu: &Gpu, params: &mut UniformData, count: usize) {
         let slots = SMUDGE_UNIFORM_SIZE.div_ceil(SLOT) * count as u64;
         if params.data.len() as u64 / SLOT + slots <= self.smudge_capacity {
@@ -1043,7 +1047,13 @@ impl Canvas {
             gpu.queue.write_buffer(&self.smudge_params, 0, &params.data);
         }
         *params = UniformData::default();
-        self.smudge_capacity = self.smudge_capacity.max(slots).next_power_of_two();
+        let most = self.slots_most(&gpu.device);
+        if slots > most {
+            self.tell_buffer_most(format_args!(
+                "smudging: a window's {slots} uniform slots are past the {most} a buffer holds here"
+            ));
+        }
+        self.smudge_capacity = self.smudge_capacity.max(slots).next_power_of_two().min(most);
         self.smudge_params = smudge_params(&gpu.device, self.smudge_capacity);
     }
 
