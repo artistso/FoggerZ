@@ -5,12 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -79,7 +82,7 @@ fun ColorPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
         onChanged()
     }
 
-    GlassCard(palette, Modifier.size(width = 240.dp, height = 300.dp)) {
+    GlassCard(palette, Modifier.size(width = 240.dp, height = 392.dp)) {
         Column {
             // Saturation/value square for the current hue.
             Canvas(
@@ -140,6 +143,34 @@ fun ColorPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
                     )
                 }
             }
+            // COLOR SCIENCE: the colour as a value SET (board architecture) —
+            // the concept ramp, then this colour's own ramp; tap a stop to use it.
+            val ramp = com.foggerz.core.model.ValueRamp.forColor(state.color)
+            Text("COLOR SCIENCE", color = palette.blush, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
+                com.foggerz.core.model.ColorScience.CONCEPT_RAMP.forEach { c ->
+                    Box(
+                        modifier = Modifier.size(20.dp).clip(CircleShape)
+                            .background(c.toComposeColor())
+                            .border(1.dp, palette.rim, CircleShape)
+                            .clickable { state.commitColor(c); onChanged() },
+                    )
+                }
+                PracticalSunIcon(palette, Modifier.size(20.dp))
+                RimLightIcon(palette, Modifier.size(20.dp))
+                SkinOrbIcon(palette, Modifier.size(20.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                ramp.stops.forEach { c ->
+                    Box(
+                        modifier = Modifier.size(20.dp).clip(CircleShape)
+                            .background(c.toComposeColor())
+                            .border(if (c == state.color) 2.dp else 1.dp, if (c == state.color) Color.White else palette.rim, CircleShape)
+                            .clickable { state.commitColor(c); onChanged() },
+                    )
+                }
+                Text("DEEP · SHADE · MID · HIGH · BLOOM", color = palette.rose, fontSize = 7.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+            }
             // Recents.
             if (state.recentColors.size > 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -157,6 +188,75 @@ fun ColorPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
     }
 }
 
+// ---- LIGHT SPHERE -----------------------------------------------------------------
+
+/**
+ * The Light Sphere control: a disc that IS a sphere under the current light.
+ * Dragging moves the Practical Sun around it — position on the disc maps to
+ * azimuth (angle) and elevation (centre = straight at the art, rim = grazing).
+ * The sphere's own shading is computed with the same normal math the
+ * composition pass uses (LightSphere.sphereShade).
+ */
+@Composable
+fun LightSphereControl(state: StudioState, palette: GlassPalette) {
+    val light = com.foggerz.engine.gl.LightPosition(state.lightAzimuth, state.lightElevation)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(104.dp).clip(CircleShape)
+                .background(palette.deepBg.copy(alpha = 0.6f))
+                .border(1.dp, palette.rim, CircleShape)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val dx = change.position.x - cx
+                        val dy = change.position.y - cy
+                        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                        val maxD = size.width / 2f
+                        val frac = (dist / maxD).coerceIn(0f, 1f)
+                        var az = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
+                        if (az < 0f) az += 360f
+                        state.lightAzimuth = az
+                        state.lightElevation = 90f - frac * 85f
+                        state.logEvent("light sphere: az ${state.lightAzimuth.roundToInt()} el ${state.lightElevation.roundToInt()}")
+                    }
+                },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val steps = 26
+                val cell = size.width / steps
+                for (gy in 0 until steps) {
+                    for (gx in 0 until steps) {
+                        val nx = (gx + 0.5f) / steps * 2f - 1f
+                        val ny = (gy + 0.5f) / steps * 2f - 1f
+                        if (nx * nx + ny * ny > 1f) continue
+                        val shade = com.foggerz.engine.gl.LightSphere.sphereShade(nx, ny, light)
+                        val rampC = if (shade >= 0f) {
+                            com.foggerz.core.model.ColorScience.blend(com.foggerz.core.model.ColorScience.ROSE_QUARTZ, com.foggerz.core.model.ColorScience.BLUSH_WHITE, shade)
+                        } else {
+                            com.foggerz.core.model.ColorScience.blend(com.foggerz.core.model.ColorScience.ROSE_QUARTZ, com.foggerz.core.model.ColorScience.DEEP_VIOLET, -shade)
+                        }
+                        drawRect(rampC.toComposeColor(), Offset(gx * cell, gy * cell), Size(cell + 1f, cell + 1f))
+                    }
+                }
+                // The sun puck rides the disc at the light's position.
+                val azR = Math.toRadians(state.lightAzimuth.toDouble())
+                val frac = (90f - state.lightElevation) / 85f
+                val sx = center.x + (kotlin.math.cos(azR) * frac * size.width / 2f).toFloat()
+                val sy = center.y - (kotlin.math.sin(azR) * frac * size.height / 2f).toFloat()
+                drawCircle(Color.White.copy(alpha = 0.9f), radius = 7f, center = Offset(sx, sy))
+                drawCircle(palette.accent, radius = 4.5f, center = Offset(sx, sy))
+            }
+        }
+        Column(Modifier.padding(start = 10.dp)) {
+            PracticalSunIcon(palette, Modifier.size(30.dp))
+            Text("AZ ${state.lightAzimuth.roundToInt()}°", color = palette.rose, fontSize = 10.sp)
+            Text("EL ${state.lightElevation.roundToInt()}°", color = palette.rose, fontSize = 10.sp)
+            Text("SUN 15° RAYS", color = palette.blush, fontSize = 8.sp)
+        }
+    }
+}
+
 // ---- FX (onion-skin studio) ---------------------------------------------------
 
 /**
@@ -167,7 +267,7 @@ fun ColorPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
 @Composable
 fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
     val skin = state.onionSkin
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 300.dp)) {
+    GlassCard(palette, Modifier.size(width = 264.dp, height = 452.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ONION SKIN", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -206,19 +306,153 @@ fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
                     onChanged()
                 })
             }
+            // THE LIGHT SPHERE (Steven's prior work): drag the sun; the sphere
+            // shows the light. Composition bake is the next step (see LIGHT-SPHERE.md).
+            Text("LIGHT SPHERE", color = palette.blush, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            LightSphereControl(state, palette)
         }
     }
 }
 
 // ---- Brush Lab ------------------------------------------------------------------
 
+/**
+ * A brush drawn as an ITEM: a live stroke preview whose width, alpha, edge
+ * softness and dash are computed from the brush's own values, so the item
+ * looks like what the brush does. Exploration prototype (Steven, 2026-11-30):
+ * item-like presentation only — no achievements, no game layer.
+ */
+@Composable
+fun BrushItemPreview(brush: com.foggerz.core.model.Brush, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val base = (2f + (brush.sizePx / 120f) * (h * 0.42f)).coerceAtMost(h * 0.48f)
+        val alpha = (brush.opacity * brush.flow).coerceIn(0.05f, 1f)
+        val soft = 1f - brush.hardness.coerceIn(0f, 1f)
+        val steps = 28
+        var prev: androidx.compose.ui.geometry.Offset? = null
+        var prevR = 0f
+        for (i in 0..steps) {
+            val t = i / steps.toFloat()
+            val x = w * (0.06f + 0.88f * t)
+            val y = h * 0.5f + kotlin.math.sin(t * 9.4f) * h * 0.22f
+            val envelope = if (brush.pressureToSize) {
+                (0.25f + 0.75f * kotlin.math.sin(t * kotlin.math.PI.toFloat())).coerceAtLeast(0.05f)
+            } else 1f
+            val r = base * envelope
+            val p = androidx.compose.ui.geometry.Offset(x, y)
+            val pp = prev
+            if (pp != null) {
+                if (soft > 0.03f) {
+                    drawLine(color.copy(alpha = alpha * 0.16f * soft), pp, p, strokeWidth = (prevR + r) * 1.35f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(color.copy(alpha = alpha * 0.30f * soft), pp, p, strokeWidth = (prevR + r) * 0.9f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+                drawLine(color.copy(alpha = alpha), pp, p, strokeWidth = (prevR + r) * 0.5f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            prev = p
+            prevR = r
+        }
+    }
+}
+
+/** One brush as an item card: preview, name, and its values as item stats. */
+@Composable
+fun BrushItemCard(
+    brush: com.foggerz.core.model.Brush,
+    selected: Boolean,
+    palette: GlassPalette,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) palette.glassBrush else androidx.compose.ui.graphics.Brush.linearGradient(listOf(palette.deepBg.copy(alpha = 0.35f), palette.deepBg.copy(alpha = 0.35f))))
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) Color.White else palette.rim, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+    ) {
+        BrushItemPreview(brush, palette.blush, Modifier.size(width = 64.dp, height = 26.dp))
+        Column(Modifier.padding(start = 8.dp)) {
+            Text(brush.name, color = if (selected) Color.White else palette.blush, fontSize = 11.sp)
+            Text(
+                "SIZE ${brush.sizePx.roundToInt()} · OPACITY ${(brush.opacity * 100).roundToInt()} · FLOW ${(brush.flow * 100).roundToInt()} · HARD ${(brush.hardness * 100).roundToInt()} · STAB ${(brush.smoothing * 100).roundToInt()}",
+                color = palette.rose, fontSize = 7.5.sp,
+            )
+        }
+    }
+}
+
 /** The Brush Lab panel: live editors for the active brush's parameters. */
 @Composable
 fun BrushLabPanel(state: StudioState, palette: GlassPalette) {
     val b = state.brush
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 316.dp)) {
+    var itemView by remember { mutableStateOf("CARDS") }
+    GlassCard(palette, Modifier.size(width = 264.dp, height = 492.dp)) {
         Column {
             Text("BRUSH LAB · ${b.name}", color = palette.blush, fontSize = 12.sp)
+            // The current brush as a live item: sliders below rewrite its stats.
+            BrushItemCard(b, true, palette) {}
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 5.dp)) {
+                GlassChip("PUCKS", itemView == "PUCKS", palette, { itemView = "PUCKS" })
+                GlassChip("CARDS", itemView == "CARDS", palette, { itemView = "CARDS" })
+                GlassChip("BELT", itemView == "BELT", palette, { itemView = "BELT" })
+            }
+            // One brush set, three presentations — same selection underneath.
+            Box(Modifier.height(118.dp).fillMaxWidth()) {
+                when (itemView) {
+                    "PUCKS" -> Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        com.foggerz.core.model.DefaultBrushes.all.forEachIndexed { idx, brush ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    Modifier
+                                        .size(40.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(palette.glassBrush)
+                                        .border(if (brush.id == b.id) 2.dp else 1.dp, if (brush.id == b.id) Color.White else palette.rim, androidx.compose.foundation.shape.CircleShape)
+                                        .clickable { state.brush = brush },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BrushItemPreview(brush, palette.blush, Modifier.size(width = 30.dp, height = 14.dp))
+                                }
+                                Text(brush.name.take(6).uppercase(), color = palette.blush, fontSize = 7.sp)
+                            }
+                        }
+                    }
+                    "BELT" -> Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        com.foggerz.core.model.DefaultBrushes.all.forEach { brush ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    Modifier
+                                        .size(62.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(palette.glassBrush)
+                                        .border(if (brush.id == b.id) 2.dp else 1.dp, if (brush.id == b.id) Color.White else palette.rim, RoundedCornerShape(14.dp))
+                                        .clickable { state.brush = brush },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BrushItemPreview(brush, palette.blush, Modifier.size(width = 48.dp, height = 22.dp))
+                                }
+                                Text(brush.name, color = palette.blush, fontSize = 8.sp)
+                                Text("SIZE ${brush.sizePx.roundToInt()}", color = palette.rose, fontSize = 7.sp)
+                            }
+                        }
+                    }
+                    else -> Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                    ) {
+                        com.foggerz.core.model.DefaultBrushes.all.forEach { brush ->
+                            BrushItemCard(brush, brush.id == b.id, palette) { state.brush = brush }
+                        }
+                    }
+                }
+            }
             GlassSliderRow("Size", b.sizePx, 1f..120f, palette, { state.brush = state.brush.copy(sizePx = it) }, format = { "${it.roundToInt()}px" })
             GlassSliderRow("Min size", b.minSizePx, 0f..40f, palette, { state.brush = state.brush.copy(minSizePx = it) }, format = { "${it.roundToInt()}px" })
             GlassSliderRow("Opacity", b.opacity, 0f..1f, palette, { state.brush = state.brush.copy(opacity = it) }, format = { "${(it * 100).roundToInt()}%" })
@@ -407,13 +641,7 @@ fun ColorPuckSpiral(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.clickable(onClick = onCustom),
         ) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(palette.glassBrush)
-                    .border(1.5.dp, palette.rim, androidx.compose.foundation.shape.CircleShape),
-            )
+            ConceptDonutIcon(Modifier.size(44.dp))
             Text("CUSTOM", color = palette.blush, fontSize = 8.sp)
         }
         colors.forEachIndexed { i, c ->
