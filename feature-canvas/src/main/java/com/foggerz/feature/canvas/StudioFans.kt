@@ -267,7 +267,7 @@ fun LightSphereControl(state: StudioState, palette: GlassPalette) {
 @Composable
 fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
     val skin = state.onionSkin
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 452.dp)) {
+    GlassCard(palette, Modifier.size(width = 264.dp, height = 516.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ONION SKIN", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -306,6 +306,13 @@ fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
                     onChanged()
                 })
             }
+            // MOTION BLUR (Steven's words, 2026-12-01): during playback the
+            // neighbouring frames ghost in under the current one.
+            Text("MOTION BLUR", color = palette.blush, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            GlassSliderRow("Shutter", state.motionBlur, 0f..1f, palette, { v ->
+                state.motionBlur = v
+                onChanged()
+            }, format = { "${(it * 100).roundToInt()}%" })
             // THE LIGHT SPHERE (Steven's prior work): drag the sun; the sphere
             // shows the light. Composition bake is the next step (see LIGHT-SPHERE.md).
             Text("LIGHT SPHERE", color = palette.blush, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
@@ -707,6 +714,9 @@ fun LayersPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                         GlassChip(if (layer.visible) "EYE" else "—", layer.visible, palette, {
                             state.toggleLayerVisible(layer.id); onChanged()
                         })
+                        GlassChip(if (layer.locked) "LOCK" else "OPEN", layer.locked, palette, {
+                            state.toggleLayerLocked(layer.id); onChanged()
+                        })
                         GlassChip("DUP", false, palette, { state.duplicateLayer(layer.id); onChanged() })
                         if (state.scene.layers.size > 1) {
                             GlassChip("DEL", false, palette, { state.deleteLayer(layer.id); onChanged() })
@@ -715,6 +725,14 @@ fun LayersPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                     GlassSliderRow("Opacity", layer.opacity, 0f..1f, palette, { o ->
                         state.setLayerOpacity(layer.id, o); onChanged()
                     }, format = { "${(it * 100).roundToInt()}%" })
+                    val layerIndex = state.scene.layers.indexOfFirst { it.id == layer.id }
+                    if (layerIndex > 0) {
+                        Row {
+                            GlassChip("MERGE ↓", false, palette, {
+                                state.mergeLayerDown(layer.id); onChanged()
+                            })
+                        }
+                    }
                 }
             }
         }
