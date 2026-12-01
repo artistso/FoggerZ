@@ -56,3 +56,11 @@ modules; the sync touches only `crates/` + `android/`). The ProCraft base is
 not compiled by the `foggerz-app.yml` CI (that workflow builds the root
 Glass Horizon app). Local tree diffed clean against the upstream snapshot
 after the pull.
+
+**Push completion (2026-12-01):** all 90 files are on the PR branch and
+verified — a full-tree diff of the branch against this snapshot is empty
+for `crates/` and `android/`. The 13 files over the connector's size
+limit (155 KB–1.35 MB) went by delete + browser upload (commits 7b2ab59,
+4f40d1d, 78eb008, 7067863, b0434e1); the pilot file was verified
+byte-identical before the rest followed. `LayersDropTest.kt` deletion
+landed as commit fa10fd9. Sync #1 is closed.
