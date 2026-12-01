@@ -210,7 +210,7 @@ class StudioState : ViewModel() {
                     " @ ${stats.dirtyX},${stats.dirtyY}, texture non-transparent" +
                     " ${stats.beforeNonTransparent} -> ${stats.afterNonTransparent}" +
                     " (of ${stats.sampledPixels} sampled), flattened composite" +
-                    " non-transparent ${stats.flattenNonTransparent}",
+                    " non-transparent ${stats.flattenNonTransparent} | ${stats.probeDetail}",
             )
         }
     }
@@ -242,7 +242,7 @@ class StudioState : ViewModel() {
         val probeJson = if (probe == null) "null" else
             "{\"dabs\": ${probe.dabCount}, \"dirtyRect\": [${probe.dirtyX}, ${probe.dirtyY}, " +
                 "${probe.dirtyW}, ${probe.dirtyH}], \"beforeNonTransparent\": ${probe.beforeNonTransparent}, " +
-                "\"afterNonTransparent\": ${probe.afterNonTransparent}, \"sampledPixels\": ${probe.sampledPixels}, \"flattenNonTransparent\": ${probe.flattenNonTransparent}}"
+                "\"afterNonTransparent\": ${probe.afterNonTransparent}, \"sampledPixels\": ${probe.sampledPixels}, \"flattenNonTransparent\": ${probe.flattenNonTransparent}, \"probe\": \"${probe.probeDetail.jsonEsc()}\"}"
         val events = sessionLog.joinToString(", ") { "\"${it.jsonEsc()}\"" }
         return "{\n" +
             "  \"app\": \"FoggerZ\",\n" +
