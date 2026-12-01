@@ -917,6 +917,81 @@ fn a_layer_s_settings_dragged_composite_around_caches_kept_for_the_drag() {
     }
 }
 
+/// Discord (an imported PSD lagging): an artwork of more layers than fit on the GPU, the layer
+/// drawn on in a group, with nothing above it but plain layers (the group's own layers just fit)
+/// and with blended layers above it too (more worked on than fit). Each frame of a stroke redraws
+/// only where the stroke goes, around the caches as they are: no remake begins and the picture is
+/// the full composite's. Before, a remake of nothing began at each render (the group counted as a
+/// layer to bring back, and so did what was worked on past the budget) and every frame of the
+/// stroke composited the whole canvas again: a 3475 x 3072 artwork of 41 layers drew at about 7
+/// frames a second on its tablet.
+#[test]
+fn a_stroke_over_more_layers_than_fit_redraws_only_where_it_goes() {
+    let Some((gpu, _, _)) = setup() else { return };
+    for blended_above in [false, true] {
+        let what = if blended_above { "blended layers above" } else { "plain layers above" };
+        let docs = [Document::new(W, W), Document::new(W, W)];
+        let canvases = [Canvas::new(&gpu, &docs[0]).unwrap(), Canvas::new(&gpu, &docs[1]).unwrap()];
+        let mut t = Twins { docs, canvases };
+        // room for three layers' textures only: the rest are parked
+        t.canvases[0].set_resident_budget(3 * u64::from(W * W * 4));
+        t.each(|doc, canvas| {
+            let base = doc.current();
+            fill(canvas, doc, base, [180, 180, 180]);
+            for i in 0..4u8 {
+                let id = doc.add_layer();
+                let at = Vec2::new(f32::from(i) * 4.0 + 2.0, 3.0);
+                paint(canvas, doc, id, [i * 50, 200 - i * 40, 90], at, 3.0, StrokeTool::Paint);
+            }
+            // a group of three, its top one multiplied
+            let a = doc.add_layer();
+            paint(canvas, doc, a, [200, 60, 60], Vec2::new(5.0, 9.0), 3.0, StrokeTool::Paint);
+            let b = doc.add_layer();
+            paint(canvas, doc, b, [60, 200, 60], Vec2::new(9.0, 9.0), 3.0, StrokeTool::Paint);
+            let c = doc.add_layer();
+            doc.set_blend(c, BlendMode::Multiply);
+            paint(canvas, doc, c, [60, 60, 200], Vec2::new(12.0, 10.0), 3.0, StrokeTool::Paint);
+            doc.set_current(a);
+            doc.toggle_pick(b);
+            doc.toggle_pick(c);
+            let group = doc.group_chosen().unwrap();
+            doc.set_current(group);
+            for i in 0..2u8 {
+                let id = doc.add_layer();
+                if blended_above {
+                    doc.set_blend(id, BlendMode::Multiply);
+                }
+                let at = Vec2::new(f32::from(i) * 6.0 + 4.0, 13.0);
+                paint(canvas, doc, id, [230, 200 - i * 60, 40], at, 2.5, StrokeTool::Paint);
+            }
+            doc.set_current(b);
+            canvas.invalidate();
+        });
+        t.same(&gpu, 2, &format!("{what}: made"));
+        t.same(&gpu, 2, &format!("{what}: made, parked"));
+        assert!(t.canvases[0].composites_cached(), "{what}: made around caches");
+        let b = t.docs[0].current();
+        t.each(|_, canvas| canvas.begin_stroke(b, StrokeStyle::new(StrokeTool::Paint, [0.9, 0.1, 0.6], 1.0)));
+        for k in 0..6u8 {
+            let at = Vec2::new(4.0 + f32::from(k), 8.0 + f32::from(k % 2));
+            t.each(|_, canvas| canvas.add_stamps(&[Stamp::round(at, 1.0, 1.0)]));
+            let (doc, canvas) = (&mut t.docs[0], &mut t.canvases[0]);
+            let composites = canvas.composites();
+            canvas.render(&gpu, doc, None);
+            assert_eq!(gpu.errors(), 0, "GPU validation errors");
+            assert!(!canvas.busy(), "{what}, frame {k}: a remake began");
+            assert!(canvas.composites_cached(), "{what}, frame {k}: the caches let go");
+            assert_eq!(canvas.composites(), composites + 1, "{what}, frame {k}: the stroke not shown");
+            let drawn = canvas.last_composited();
+            let area = drawn.width() * drawn.height();
+            assert!(area <= W * W / 4, "{what}, frame {k}: {drawn:?} redrawn ({area} of {} pixels)", W * W);
+        }
+        t.each(|_, canvas| canvas.end_stroke());
+        t.same(&gpu, 2, &format!("{what}: drawn"));
+        assert!(t.canvases[0].composites_cached(), "{what}: made around caches still");
+    }
+}
+
 #[test]
 fn parked_layers_come_back_as_they_were() {
     let Some((gpu, _, _)) = setup() else { return };
@@ -1256,6 +1331,106 @@ fn transforms_and_adjustments_on_the_layer_worked_on_keep_the_caches() {
     t.each(|_, canvas| canvas.end_transform(false));
     t.same(&gpu, 2, "cancelled");
     assert!(t.canvases[0].composites_cached());
+}
+
+/// #476: a layer (with its mask, and a layer clipped to it) moved, scaled down and up and
+/// distorted, then kept and undone, over a background and layers of every kind below and above it,
+/// on devices of plenty and of little memory (room for two to five layers' textures, the rest
+/// parked): every frame shows the background and the other layers where the layer never goes, as
+/// the full composite does, and once the caches are made the whole picture is the full one.
+#[test]
+fn a_layer_transformed_shows_the_background_and_the_other_layers_every_frame() {
+    let Some((gpu, _, _)) = setup() else { return };
+    let side = u64::from(W * W * 4);
+    // (none: caches with no budget; else the layers' textures' budget)
+    for budget in [None, Some(1u64 << 31), Some(5 * side), Some(3 * side), Some(2 * side)] {
+        let docs = [Document::new(W, W), Document::new(W, W)];
+        let canvases = [Canvas::new(&gpu, &docs[0]).unwrap(), Canvas::new(&gpu, &docs[1]).unwrap()];
+        let mut t = Twins { docs, canvases };
+        match budget {
+            Some(bytes) => t.canvases[0].set_resident_budget(bytes),
+            None => t.canvases[0].set_cache_composites(true),
+        }
+        let base = t.docs[0].current();
+        t.each(|doc, canvas| {
+            doc.background = [0.2, 0.5, 0.8];
+            doc.background_visible = true;
+            paint(canvas, doc, base, [200, 40, 40], Vec2::new(2.5, 2.5), 2.0, StrokeTool::Paint);
+            let multiply = doc.add_layer();
+            doc.set_blend(multiply, BlendMode::Multiply);
+            paint(canvas, doc, multiply, [60, 60, 230], Vec2::new(13.5, 2.5), 2.0, StrokeTool::Paint);
+            let green = doc.add_layer();
+            paint(canvas, doc, green, [40, 200, 40], Vec2::new(2.5, 13.5), 2.0, StrokeTool::Paint);
+            let yellow = doc.add_layer();
+            doc.set_blend(yellow, BlendMode::Screen);
+            paint(canvas, doc, yellow, [230, 230, 30], Vec2::new(4.0, 13.0), 1.5, StrokeTool::Paint);
+            doc.set_current(green);
+            doc.toggle_pick(yellow);
+            let group = doc.group_chosen().unwrap();
+            doc.set_current(group);
+            let worked = doc.add_layer();
+            paint(canvas, doc, worked, [250, 250, 250], Vec2::new(8.0, 8.0), 2.5, StrokeTool::Paint);
+            let mask = doc.add_mask(worked).unwrap();
+            paint(canvas, doc, mask, [0, 0, 0], Vec2::new(9.5, 9.5), 1.0, StrokeTool::Paint);
+            let overlay = doc.add_layer();
+            doc.set_blend(overlay, BlendMode::Overlay);
+            doc.set_clipped(overlay, true);
+            fill(canvas, doc, overlay, [30, 120, 220]);
+            let difference = doc.add_layer();
+            doc.set_blend(difference, BlendMode::Difference);
+            paint(canvas, doc, difference, [90, 200, 120], Vec2::new(13.5, 13.5), 2.0, StrokeTool::Paint);
+            let top = doc.add_layer();
+            paint(canvas, doc, top, [20, 20, 20], Vec2::new(13.5, 8.0), 1.0, StrokeTool::Paint);
+            doc.set_current(worked);
+            canvas.invalidate();
+        });
+        let what = |w: &str| format!("{w}, budget {budget:?}");
+        t.same(&gpu, 2, &what("made"));
+        let worked = t.docs[0].current();
+        let mask = t.docs[0].mask_of(worked).unwrap();
+        // where the layer never goes: the background alone, and the other layers
+        let kept = [(0, 8), (15, 8), (8, 0), (2, 2), (13, 2), (2, 13), (4, 13), (13, 13), (13, 8)];
+        // layer pixels to the copy's: moved; scaled down and up about the middle; distorted
+        let about = |s: f32| [1.0 / s, 0.0, 8.0 - 8.0 / s, 0.0, 1.0 / s, 8.0 - 8.0 / s, 0.0, 0.0, 1.0];
+        let steps = [
+            ("moved", [1.0, 0.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0]),
+            ("scaled down", about(0.6)),
+            ("scaled up", about(1.4)),
+            ("distorted", [1.0, 0.05, -0.4, 0.03, 1.0, -0.24, 0.002, 0.001, 1.0]),
+        ];
+        t.each(|_, canvas| canvas.begin_transform_layers(&[worked, mask]));
+        for (step, to_source) in steps {
+            t.each(|_, canvas| canvas.set_transform(to_source, Resample::Bilinear));
+            // the full composite, then the other a frame at a time as it shows it
+            let (full_doc, full) = (&mut t.docs[1], &mut t.canvases[1]);
+            full.render_finished(&gpu, full_doc);
+            let want = full.read_composite(&gpu).unwrap();
+            let (doc, canvas) = (&mut t.docs[0], &mut t.canvases[0]);
+            for frame in 0..1000 {
+                canvas.render(&gpu, doc, None);
+                assert_eq!(gpu.errors(), 0, "GPU validation errors");
+                let got = canvas.read_composite(&gpu).unwrap();
+                for (x, y) in kept {
+                    let i = ((y * W + x) * 4) as usize;
+                    let (a, b) = (&got[i..i + 4], &want[i..i + 4]);
+                    let worst = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+                    assert!(worst <= 2, "{}, frame {frame}: at ({x}, {y}) {a:?}, not {b:?}", what(step));
+                }
+                if !canvas.wants_render() {
+                    break;
+                }
+            }
+            t.same(&gpu, 2, &what(step));
+        }
+        t.each(|_, canvas| canvas.end_transform(true));
+        t.same(&gpu, 2, &what("kept"));
+        t.each(|_, canvas| canvas.undo());
+        t.same(&gpu, 2, &what("undone"));
+        // no layer shown was ever left out of a composite for want of its texture
+        for canvas in &t.canvases {
+            assert_eq!(canvas.layers_left_out(), 0, "{}", what("left out"));
+        }
+    }
 }
 
 #[test]
