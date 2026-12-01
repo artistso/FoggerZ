@@ -75,8 +75,8 @@ fun SheetStrip(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
                         }
                     }
                 }
-                state.scene.layers.reversed().forEach { layer ->
-                    SheetRow(state, layer, palette, cellW, cellPx, frameCount, onChanged)
+                state.scene.layers.reversed().forEachIndexed { displayIndex, layer ->
+                    SheetRow(state, layer, palette, cellW, cellPx, frameCount, displayIndex, onChanged)
                 }
             }
         }
@@ -91,6 +91,7 @@ private fun SheetRow(
     cellW: androidx.compose.ui.unit.Dp,
     cellPx: Float,
     frameCount: Int,
+    displayIndex: Int,
     onChanged: () -> Unit,
 ) {
     val active = layer.id == state.activeLayerId
@@ -162,7 +163,24 @@ private fun SheetRow(
             )
             layer.cels.keys.sorted().forEach { start ->
                 val span = state.exposureSpanOnLayer(layer.id, start)
-                CelBlock(state, layer, start, span, palette, cellW, cellPx, onChanged)
+                CelBlock(
+                    state, layer, start, span, palette, cellW, cellPx,
+                    linked = state.isLinkedCel(layer.id, start),
+                    onToggleLink = {
+                        if (state.isLinkedCel(layer.id, start)) state.unlinkCel(layer.id, start)
+                        else state.linkCelToPrevious(layer.id, start)
+                        onChanged()
+                    },
+                    onTransfer = { rowsDelta, destFrame ->
+                        val displayLayers = state.scene.layers.reversed()
+                        val target = displayLayers.getOrNull(displayIndex + rowsDelta)
+                        if (target != null && target.id != layer.id) {
+                            state.transferCel(layer.id, target.id, start, destFrame)
+                        }
+                        onChanged()
+                    },
+                    onChanged = onChanged,
+                )
             }
         }
     }
@@ -177,14 +195,19 @@ private fun CelBlock(
     palette: GlassPalette,
     cellW: androidx.compose.ui.unit.Dp,
     cellPx: Float,
+    linked: Boolean,
+    onToggleLink: () -> Unit,
+    onTransfer: (rowsDelta: Int, destFrame: Int) -> Unit,
     onChanged: () -> Unit,
 ) {
     var dragAcc by remember(layer.id, start) { mutableStateOf(0f) }
+    var dragAccY by remember(layer.id, start) { mutableStateOf(0f) }
     var stretch by remember(layer.id, start) { mutableStateOf(false) }
     var dragging by remember(layer.id, start) { mutableStateOf(false) }
     val previewDelta = (dragAcc / cellPx).roundToInt()
     val shownSpan = if (dragging && stretch) (span + previewDelta).coerceAtLeast(1) else span
     val shift = if (dragging && !stretch) dragAcc else 0f
+    val targetFrame = (start + previewDelta).coerceIn(0, state.scene.frameCount - 1)
     val density = LocalDensity.current
     val shiftDp = with(density) { shift.toDp() }
 
@@ -195,34 +218,47 @@ private fun CelBlock(
             .padding(end = 2.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(
-                if (state.currentFrame == start) palette.accent
-                else palette.accentDeep.copy(alpha = 0.85f),
+                when {
+                    linked -> palette.rose
+                    state.currentFrame == start -> palette.accent
+                    else -> palette.accentDeep.copy(alpha = 0.85f)
+                },
             )
+            .pointerInput(layer.id, start) {
+                detectTapGestures(onLongPress = { onToggleLink() })
+            }
             .pointerInput(layer.id, start, span) {
                 detectDragGestures(
                     onDragStart = { offset ->
                         dragging = true
                         dragAcc = 0f
+                        dragAccY = 0f
                         stretch = offset.x > size.width - 14.dp.toPx()
                     },
                     onDrag = { change, drag ->
                         change.consume()
                         dragAcc += drag.x
+                        dragAccY += drag.y
                     },
                     onDragEnd = {
                         val delta = (dragAcc / cellPx).roundToInt()
-                        if (stretch) {
+                        val rowsDelta = (dragAccY / 30.dp.toPx()).roundToInt()
+                        if (!stretch && rowsDelta != 0) {
+                            onTransfer(rowsDelta, start + delta)
+                        } else if (stretch) {
                             state.setExposureOnLayer(layer.id, start, (span + delta).coerceAtLeast(1))
                         } else if (delta != 0) {
                             state.moveCelOnLayer(layer.id, start, start + delta)
                         }
                         dragging = false
                         dragAcc = 0f
+                        dragAccY = 0f
                         onChanged()
                     },
                     onDragCancel = {
                         dragging = false
                         dragAcc = 0f
+                        dragAccY = 0f
                     },
                 )
             }
@@ -230,8 +266,12 @@ private fun CelBlock(
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(
-            if (shownSpan > 1) "${start + 1} ×$shownSpan" else "${start + 1}",
-            color = Color.White, fontSize = 8.sp,
+            when {
+                dragging && !stretch -> "${start + 1} → ${targetFrame + 1}"
+                shownSpan > 1 -> "${start + 1} ×$shownSpan"
+                else -> "${start + 1}"
+            },
+            color = if (linked) palette.deepBg else Color.White, fontSize = 8.sp,
         )
     }
 }
