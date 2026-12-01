@@ -558,6 +558,7 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                 GlassChip("SET OUT", false, palette, { state.setOutPointToCurrent(); onChanged() })
                 GlassChip("FULL", false, palette, { state.clearPlaybackRange(); onChanged() })
                 GlassChip("LOOP", state.scene.loop, palette, { state.toggleLoop(); onChanged() })
+                GlassChip("PING-PONG", state.pingPong, palette, { state.togglePingPong(); onChanged() })
             }
         }
     }
