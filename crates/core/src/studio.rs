@@ -621,25 +621,10 @@ impl CanvasSession {
     /// Paints with the brush `other` has open in its studio (else its current tool's brush), as
     /// big as its preview size and in `color` (sRGB 0..1): for a drawing pad.
     pub fn paint_like(&self, other: std::sync::Arc<CanvasSession>, r: f32, g: f32, b: f32) {
-        let brush = {
-            let st = other.shared.lock();
-            let (set, index) = st.studio.as_ref().map_or_else(|| st.brush_ref(st.tool), |(at, _)| *at);
-            st.library.get(set).and_then(|s| s.brushes.get(index)).cloned()
-        };
-        let Some(brush) = brush else { return };
+        let Some(brush) = pad_brush(&other) else { return };
         let mut st = self.shared.lock();
         st.finish_stroke();
-        st.tool = crate::ToolKind::Paint;
-        // the size slider's place for the size the pad draws at
-        let size = procraft_engine::preview::pad_size_share(&brush).powf(1.0 / procraft_engine::brush::SIZE_CURVE);
-        let (set, index) = st.paint_brush;
-        if let Some(slot) = st.library.get_mut(set).and_then(|s| s.brushes.get_mut(index)) {
-            *slot = brush;
-        }
-        let sliders = st.sliders_mut();
-        sliders.size = size;
-        sliders.opacity = 1.0;
-        st.color = [r, g, b].map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 });
+        st.paint_with(brush, [r, g, b]);
     }
 
     /// Starts keeping this canvas's strokes, to draw them again as the brush changes (the brush
@@ -653,28 +638,31 @@ impl CanvasSession {
 
     /// Draws the kept strokes again on a cleared layer, with the brush as it is now.
     pub fn replay_strokes(&self) {
-        let strokes = {
-            let mut st = self.shared.lock();
-            match st.pad_strokes.as_mut() {
-                Some(kept) => std::mem::take(kept),
-                None => return,
-            }
-        };
-        self.clear_layer();
-        // drawn as they were, they are kept again as they go
-        for (pointer, input) in strokes {
-            if input.is_empty() {
-                continue;
-            }
-            self.stroke_begin(pointer, input);
-            self.stroke_end(Vec::new());
+        self.pad_pictures_ahead();
+        let mut guard = self.shared.lock();
+        let told = self.replay_strokes_held(&mut guard);
+        drop(guard);
+        if told {
+            self.tell_plugins(crate::plugin_run::Hook::StrokeKept);
         }
+    }
+
+    /// Clears the layer the pad's strokes are drawn on again (see [`CanvasSession::replay_strokes`]),
+    /// behind what is queued: nothing laid or read back here. (The Clear of the layers' menu lays
+    /// all that is queued under the canvas's lock and reads back what is painted, for an undo step
+    /// the pad has no use for: on a weak GPU a pad drawn again as a slider moved held its lock for
+    /// seconds so, and a touch on the pad waited behind it.)
+    fn wipe_pad(&self) {
+        let mut guard = self.shared.lock();
+        self.wipe_pad_held(&mut guard);
     }
 
     /// This canvas (the brush studio's pad) paints like `studio`'s brush being edited, in colour
     /// (`r`, `g`, `b`), and its kept strokes are drawn again that way, on a thread of its own:
-    /// asked again meanwhile, the newest ask is done next and those between are skipped. Frames
-    /// wait while the strokes are drawn, so the pad never shows them half redrawn.
+    /// asked again meanwhile, the newest ask is done next and those between are skipped. The pad
+    /// is held while the strokes are drawn, so it never shows them half redrawn. A pen or finger
+    /// on the pad is waited for: its stroke goes on as it began, and is drawn again with the rest
+    /// once it lifts (the brush changed as it drew ended it, and the rest of it drew nothing: #470).
     pub fn sync_pad(self: std::sync::Arc<Self>, studio: std::sync::Arc<CanvasSession>, r: f32, g: f32, b: f32) {
         {
             let mut sync = self.shared.pad_sync.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -687,6 +675,11 @@ impl CanvasSession {
         let pad = std::sync::Arc::clone(&self);
         std::thread::spawn(move || {
             loop {
+                // the frames lay what they still lay of the last redraw first, the pad let go
+                // meanwhile: with the frames held they couldn't, and the pad's clearing waited a
+                // quarter of a second for them, then laid all of it at once under the pad's lock
+                // (seconds of a weak GPU's, a touch on the pad waiting behind them), to clear it
+                pad.shared.await_frames_laid_while_drawn();
                 let next = {
                     let mut sync = pad.shared.pad_sync.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     match sync.next.take() {
@@ -698,14 +691,20 @@ impl CanvasSession {
                     }
                 };
                 let (studio, [r, g, b]) = next;
-                pad.paint_like(studio, r, g, b);
-                pad.shared.lock().holding_frames = true;
-                pad.replay_strokes();
-                let mut guard = pad.shared.lock();
+                let Some(brush) = pad_brush(&studio) else { continue };
+                // its pictures drawn before the pad is held, as a stroke's are
+                let size = pad_slider_size(&brush);
+                crate::big_pictures::read_ahead(&crate::big_pictures::reached_at(&brush, size));
+                crate::brushes::draw_these(&crate::brushes::pictures_to_draw(&brush));
+                let mut guard = pad.held_once_lifted();
                 let st = &mut *guard;
-                st.holding_frames = false;
-                st.frame_held = false;
-                pad.shared.frame(st);
+                st.finish_stroke();
+                st.paint_with(brush, [r, g, b]);
+                let told = pad.replay_strokes_held(st);
+                drop(guard);
+                if told {
+                    pad.tell_plugins(crate::plugin_run::Hook::StrokeKept);
+                }
             }
         });
     }
@@ -776,7 +775,9 @@ impl CanvasSession {
         let sample = std::mem::replace(&mut self.shared.lock().pad_sample, false);
         if sample {
             self.forget_strokes();
-            self.clear_layer();
+            // (on the app's thread, as the pen lands: the Clear of the layers' menu waited there for
+            // the frames to lay the scribble, then read back what was painted)
+            self.wipe_pad();
         }
     }
 
@@ -809,6 +810,98 @@ impl CanvasSession {
             let reset = brush.reset_point.take();
             *brush = Brush { reset_point: reset, ..before };
         }
+    }
+}
+
+impl CanvasSession {
+    /// The pictures of the pad's brushes still to be drawn, drawn before the pad is held: its
+    /// paint brush's, and its eraser's if a stroke of a pen's eraser end is kept.
+    fn pad_pictures_ahead(&self) {
+        let eraser = self
+            .shared
+            .lock()
+            .pad_strokes
+            .as_ref()
+            .is_some_and(|kept| kept.iter().any(|(pointer, _)| *pointer == PointerKind::StylusEraser));
+        self.brush_pictures_ahead(PointerKind::Stylus);
+        if eraser {
+            self.brush_pictures_ahead(PointerKind::StylusEraser);
+        }
+    }
+
+    /// Draws the kept strokes again on a cleared layer (see [`CanvasSession::replay_strokes`]),
+    /// the pad held all the while, so a touch on it comes before or after them all, never between
+    /// two of them (where it ended the one being drawn again, and the rest of its input went into
+    /// the next: #470); whether plugins are to be told a stroke was kept.
+    fn replay_strokes_held(&self, st: &mut State) -> bool {
+        let Some(kept) = st.pad_strokes.as_mut() else { return false };
+        let strokes = std::mem::take(kept);
+        self.wipe_pad_held(st);
+        // drawn as they were, they are kept again as they go
+        let mut told = false;
+        for (pointer, input) in strokes {
+            if input.is_empty() {
+                continue;
+            }
+            self.stroke_begin_held(st, pointer, input);
+            told |= self.stroke_end_held(st, Vec::new());
+        }
+        told
+    }
+
+    fn wipe_pad_held(&self, st: &mut State) {
+        st.finish_stroke();
+        st.settle();
+        let current = st.doc.current();
+        if let Some(canvas) = st.canvas.as_mut() {
+            canvas.clear_layer(current);
+        }
+        self.shared.frame(st);
+    }
+
+    /// The pad held, once no pen or finger is on it (see `State::pad_touching`): it is let go
+    /// between looks; held whatever after [`TOUCH_WAIT_MOST`] (a lift never told).
+    fn held_once_lifted(&self) -> parking_lot::MutexGuard<'_, State> {
+        let until = std::time::Instant::now() + TOUCH_WAIT_MOST;
+        loop {
+            let guard = self.shared.lock();
+            if !guard.pad_touching || std::time::Instant::now() >= until {
+                return guard;
+            }
+            drop(guard);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+}
+
+/// How long the pad's redraw waits for a pen or finger on it to lift, at most.
+const TOUCH_WAIT_MOST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The brush `other` has open in its studio, else its current tool's brush.
+fn pad_brush(other: &CanvasSession) -> Option<Brush> {
+    let st = other.shared.lock();
+    let (set, index) = st.studio.as_ref().map_or_else(|| st.brush_ref(st.tool), |(at, _)| *at);
+    st.library.get(set).and_then(|s| s.brushes.get(index)).cloned()
+}
+
+/// The size slider's place for the size a pad draws `brush` at.
+fn pad_slider_size(brush: &Brush) -> f32 {
+    procraft_engine::preview::pad_size_share(brush).powf(1.0 / procraft_engine::brush::SIZE_CURVE)
+}
+
+impl State {
+    /// The pad paints with `brush`, as big as its preview size, in `color` (sRGB 0..1).
+    fn paint_with(&mut self, brush: Brush, color: [f32; 3]) {
+        self.tool = crate::ToolKind::Paint;
+        let size = pad_slider_size(&brush);
+        let (set, index) = self.paint_brush;
+        if let Some(slot) = self.library.get_mut(set).and_then(|s| s.brushes.get_mut(index)) {
+            *slot = brush;
+        }
+        let sliders = self.sliders_mut();
+        sliders.size = size;
+        sliders.opacity = 1.0;
+        self.color = color.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 });
     }
 }
 
