@@ -125,6 +125,9 @@ pub(crate) struct ShapeEdit {
     /// whether it couldn't be.
     provisional: Option<Box<provisional::ShapeProvisional>>,
     provisional_refused: bool,
+    /// Its stroke not laid yet: the canvas's open stroke is still the stroke as drawn (or nothing),
+    /// which its first goes in place of at once (see `Canvas::replace_drawn_with_shape`).
+    unlaid: bool,
 }
 
 /// A shape's stroke being made again on a thread of its own as the shape is dragged about: the
@@ -215,6 +218,7 @@ impl ShapeEdit {
             moved_plots: false,
             provisional: None,
             provisional_refused: false,
+            unlaid: true,
         }
     }
 
@@ -615,7 +619,8 @@ impl State {
         }
         let (Some(edit), Some(old)) = (self.shape.as_ref(), self.stroke.as_ref()) else { return None };
         let (moves, shape) = (edit.moves, edit.shape.clone());
-        let scale = self.brush_scale();
+        // (the brush scaled as the stroke was, the canvas zoomed since or not)
+        let scale = old.scale();
         // the outline is the path: nothing smooths it, or round its corners
         let builder = StrokeBuilder::with_seed(old.brush().clone(), old.diameter(), old.pointer(), SHAPE_SEED)
             .scaled(scale)
@@ -674,7 +679,8 @@ impl State {
     /// [`State::moved_shape_stamps`], the move grown or shrunk by up to `most`.
     fn moved_shape_stamps_by(&self, most: f32) -> Option<(Vec<Stamp>, Option<Vec<Stamp>>)> {
         let edit = self.shape.as_ref()?;
-        let plots = edit.plots.as_ref().filter(|plots| plots.scale == self.brush_scale())?;
+        let plots =
+            edit.plots.as_ref().filter(|plots| plots.scale == self.stroke.as_ref().map_or(1.0, |s| s.scale()))?;
         let moved = PlotMove::between_by(&plots.shape, &edit.shape, most)?;
         let first = moved.place(&plots.primary, self.stroke.as_ref()?);
         let second = match &plots.secondary {
@@ -696,7 +702,14 @@ impl State {
         canvas.set_tip(&[]);
         // (a brush engine's dual brush goes on as its first alone)
         let second_copies = second.as_ref().map(|second| crate::guide::mirrored(&guide, second));
-        canvas.replace_shape_stamps(&crate::guide::mirrored(&guide, &first), second_copies.as_deref());
+        let first = crate::guide::mirrored(&guide, &first);
+        // the shape's first stroke goes in place of the stroke as drawn, which no longer shows
+        // while it is laid
+        if self.shape.as_mut().is_some_and(|e| std::mem::replace(&mut e.unlaid, false)) {
+            canvas.replace_drawn_with_shape(&first, second_copies.as_deref());
+        } else {
+            canvas.replace_shape_stamps(&first, second_copies.as_deref());
+        }
         // (all of it shown: nothing more is to come of its last display frame)
         canvas.lay_held();
     }
@@ -1218,7 +1231,8 @@ impl CanvasSession {
             Some(second) => canvas.begin_dual_stroke(last.layer, last.style, second.stroke),
             None => canvas.begin_stroke(last.layer, last.style),
         }
-        let scale = st.brush_scale();
+        // (the brush scaled as the stroke was)
+        let scale = last.line.scale();
         let stroke = last.laid_again(last.samples.clone());
         let along = StrokeAlong::of(&last.samples, last.pace);
         let builder = StrokeBuilder::with_seed(last.brush, last.diameter, last.pointer.into(), SHAPE_SEED)
