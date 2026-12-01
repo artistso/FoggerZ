@@ -192,6 +192,9 @@ fun RadialRing(
     palette: GlassPalette,
     allRings: Boolean,
     shape: CanvasShape = CanvasShape.CIRCLE,
+    dragSource: Int = -1,
+    dragHover: Int = -1,
+    dragSpan: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
@@ -270,7 +273,29 @@ fun RadialRing(
                     style = Stroke(width = 2f),
                 )
             }
-            val label = (slot.index + 1).toString()
+            // Cel-drag previews: source hollowed, hover target ringed white.
+            if (dragSource >= 0 && slot.index == dragSource) {
+                drawCircle(
+                    color = palette.deepBg.copy(alpha = 0.55f),
+                    radius = radius,
+                    center = Offset(slot.x, slot.y),
+                )
+                drawCircle(
+                    color = palette.blush,
+                    radius = radius + 4f,
+                    center = Offset(slot.x, slot.y),
+                    style = Stroke(width = 1.5f),
+                )
+            }
+            if (dragSource >= 0 && dragSpan == 0 && slot.index == dragHover && dragHover != dragSource) {
+                drawCircle(
+                    color = androidx.compose.ui.graphics.Color.White,
+                    radius = radius + 5f,
+                    center = Offset(slot.x, slot.y),
+                    style = Stroke(width = 2.5f),
+                )
+            }
+            val label = if (dragSpan >= 1 && slot.index == dragSource) "×$dragSpan" else (slot.index + 1).toString()
             val style = TextStyle(
                 color = if (isCurrent) androidx.compose.ui.graphics.Color.White else if (hasCel) palette.deepBg else palette.blush,
                 fontSize = if (slot.ring == focusRing) 10.sp else 8.sp,
