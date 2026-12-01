@@ -2,8 +2,19 @@ package com.foggerz.feature.canvas
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.opengl.GLSurfaceView
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader
 import android.view.MotionEvent
+import android.view.View
 import com.foggerz.core.common.CanvasShape
 import com.foggerz.core.common.CanvasShapeGeometry
 import com.foggerz.core.common.Vec2
@@ -14,10 +25,8 @@ import com.foggerz.core.model.ExportPlanner
 import com.foggerz.core.model.Project
 import com.foggerz.core.model.ProjectPackage
 import com.foggerz.core.model.RgbaColor
-import com.foggerz.engine.gl.CanvasRenderer
 import com.foggerz.engine.gl.InputSample
 import com.foggerz.engine.gl.PaintEngine
-import com.foggerz.engine.gl.SurfaceBackupStore
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -27,9 +36,16 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * A GLSurfaceView that hosts the GPU paint engine and translates stylus/touch
- * MotionEvents (including historical batched samples and pressure) into engine
- * stroke events. Configured for OpenGL ES 3.0, RGBA8888, dirty rendering.
+ * The drawing surface — CPU-presented since the 2026-12-01 overhaul.
+ *
+ * Previously a GLSurfaceView hosting the GL paint engine; that presentation
+ * chain (GPU surfaces → shader flatten → present) proved unreliable on device
+ * across builds #13–#18 while the CPU stroke path was proven correct by every
+ * probe. This view keeps the exact touch arbitration, viewport and public API
+ * the studio was built against, but the backing store is [CpuPaintEngine]:
+ * cels are CPU pixel arrays, drawn here as bitmaps under the viewport matrix.
+ * What is stamped is what is drawn — there is no second compositing path for
+ * screen, probe and export to disagree about.
  */
 @SuppressLint("ViewConstructor")
 /** The LINE orb's drawing modes: freehand pen, or a shape committed on release. */
@@ -41,38 +57,20 @@ class CanvasView(
     canvasHeight: Int,
     private val sceneProvider: () -> List<PaintEngine.LayerDrawSpec>,
     private val strokeConfig: () -> StrokeConfig,
-    private val onEngineReady: (PaintEngine) -> Unit,
-) : GLSurfaceView(context) {
+    private val onEngineReady: (CpuPaintEngine) -> Unit,
+) : View(context) {
 
     /** What to draw with right now and where (the active cel's surface). */
     data class StrokeConfig(val targetSurfaceId: Long, val brush: Brush, val color: RgbaColor)
 
-    private val renderer: CanvasRenderer
-
-    /** CPU-side artwork backup; survives EGL-context loss so we can restore after it. */
-    private val backupStore = SurfaceBackupStore()
+    /** The CPU paint engine backing this view (cel store, strokes, undo). */
+    val engine: CpuPaintEngine = CpuPaintEngine(canvasWidth, canvasHeight)
 
     init {
-        setEGLContextClientVersion(3)
-        setEGLConfigChooser(8, 8, 8, 8, 0, 0)
-        // First line of defence: ask the system to keep the EGL context across pauses.
-        // Many devices honour this, avoiding loss entirely; the backup store covers the
-        // rest (low-memory devices / forced context loss).
-        preserveEGLContextOnPause = true
-        renderer = CanvasRenderer(
-            context = context,
-            canvasWidth = canvasWidth,
-            canvasHeight = canvasHeight,
-            sceneProvider = sceneProvider,
-            onEngineReady = onEngineReady,
-            backupStore = backupStore,
-            onContextRestored = { post { onContextRestored?.invoke() } },
-        )
-        setRenderer(renderer)
-        renderMode = RENDERMODE_WHEN_DIRTY
+        onEngineReady(engine)
     }
 
-    /** Invoked after the GL context was lost and artwork re-uploaded (on the main thread). */
+    /** Kept for API parity with the GL era; CPU presentation has no context to lose. */
     var onContextRestored: (() -> Unit)? = null
 
     /** When true, a single-finger tap samples a colour instead of drawing (eyedropper). */
@@ -88,15 +86,11 @@ class CanvasView(
     private fun floodFillAtView(vx: Float, vy: Float) {
         val cfg = strokeConfig()
         val canvas = toCanvas(vx, vy)
-        val px = canvas.x.toInt()
-        val py = canvas.y.toInt()
-        renderer.post(
-            CanvasRenderer.EngineEvent.Run { engine ->
-                val changed = engine.floodFill(cfg.targetSurfaceId, px, py, cfg.color)
-                post { onFilled?.invoke(changed) }
-            },
+        val changed = engine.floodFill(
+            cfg.targetSurfaceId, canvas.x.toInt(), canvas.y.toInt(), cfg.color,
         )
-        requestRender()
+        onFilled?.invoke(changed)
+        invalidate()
     }
 
     /**
@@ -108,98 +102,169 @@ class CanvasView(
     /** Samples the composited colour at a view-space point and reports it via [onColorSampled]. */
     private fun sampleColorAtView(vx: Float, vy: Float) {
         val canvas = toCanvas(vx, vy)
-        val px = canvas.x.toInt()
-        val py = canvas.y.toInt()
-        val specs = sceneProvider()
-        renderer.post(
-            CanvasRenderer.EngineEvent.Run { engine ->
-                val sampled = engine.sampleColorAt(specs, px, py)
-                post { onColorSampled?.invoke(sampled) }
-            },
+        val sampled = engine.sampleColorAt(
+            sceneProvider(), canvas.x.toInt(), canvas.y.toInt(),
         )
-        requestRender()
-    }
-
-    override fun onPause() {
-        // Snapshot artwork to the CPU-side store *before* the GL thread pauses, so it can
-        // be restored if the EGL context is destroyed while backgrounded.
-        renderer.backupSurfaces()
-        requestRender()  // flush the queued backup before the GL thread idles
-        super.onPause()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        requestRender()
+        onColorSampled?.invoke(sampled)
+        invalidate()
     }
 
     fun setShowChecker(show: Boolean) {
-        renderer.showChecker = show
-        requestRender()
+        showChecker = show
+        invalidate()
     }
 
-    /** Posts an arbitrary engine command (e.g. allocate a surface) to the GL thread. */
-    fun runOnEngine(block: (PaintEngine) -> Unit) {
-        renderer.post(CanvasRenderer.EngineEvent.Run(block))
-        requestRender()
+    private var showChecker: Boolean = true
+
+    /** Runs [block] against the engine immediately (main thread; no GL queue anymore). */
+    fun runOnEngine(block: (CpuPaintEngine) -> Unit) {
+        block(engine)
+        invalidate()
     }
 
-    /** Requests an undo on the GL thread. */
+    /** Requests an undo. */
     fun undo() {
-        renderer.post(CanvasRenderer.EngineEvent.Undo)
-        requestRender()
+        engine.undo()
+        invalidate()
     }
 
-    /** Requests a redo on the GL thread. */
+    /** Requests a redo. */
     fun redo() {
-        renderer.post(CanvasRenderer.EngineEvent.Redo)
-        requestRender()
+        engine.redo()
+        invalidate()
+    }
+
+    /** Redraw request (GL-era name kept for the studio's call sites). */
+    fun requestRender() {
+        invalidate()
     }
 
     /**
-     * Saves [project] (document + cel pixels) to [file] as an `.foggerz` package. The
-     * pixel read-back happens on the GL thread; [onResult] is invoked there with success
-     * or the thrown error. The caller should marshal UI updates back to the main thread.
+     * Lifecycle parity with the GL era: the CPU store IS the artwork, so there
+     * is no context to back up or restore — pausing cannot lose a stroke.
+     */
+    fun onPause() {
+        // No-op by design (see class doc).
+    }
+
+    /** Lifecycle parity: just redraw. */
+    fun onResume() {
+        invalidate()
+    }
+
+    // --- Presentation ---------------------------------------------------------
+
+    /** Cel bitmap cache: surfaceId -> (engine cel version, bitmap). */
+    private val bitmapCache = HashMap<Long, Pair<Int, Bitmap>>()
+
+    private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private val checkerPaint: Paint by lazy {
+        val tile = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val c = Canvas(tile)
+        val p = Paint()
+        p.color = Color.rgb(204, 204, 204)
+        c.drawRect(0f, 0f, 32f, 32f, p)
+        p.color = Color.rgb(235, 235, 235)
+        c.drawRect(0f, 0f, 16f, 16f, p)
+        c.drawRect(16f, 16f, 32f, 32f, p)
+        Paint().apply {
+            shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        }
+    }
+
+    private val paperPaint = Paint().apply { color = Color.rgb(77, 77, 77) }
+
+    private fun celBitmap(surfaceId: Long): Bitmap? {
+        val px = engine.pixelsOrNull(surfaceId) ?: return null
+        val version = engine.celVersion(surfaceId)
+        val cached = bitmapCache[surfaceId]
+        if (cached != null && cached.first == version) return cached.second
+        val bmp = cached?.second
+            ?: Bitmap.createBitmap(canvasW.toInt(), canvasH.toInt(), Bitmap.Config.ARGB_8888)
+        bmp.setPixels(px, 0, canvasW.toInt(), 0, 0, canvasW.toInt(), canvasH.toInt())
+        bitmapCache[surfaceId] = version to bmp
+        return bmp
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val m = Matrix()
+        m.setValues(
+            floatArrayOf(
+                viewport.ax, -viewport.ay, viewport.bx,
+                viewport.ay, viewport.ax, viewport.by,
+                0f, 0f, 1f,
+            ),
+        )
+        canvas.save()
+        canvas.concat(m)
+        // Paper area: checkerboard (or flat grey) shows through transparent cels.
+        if (canvasShape == CanvasShape.CIRCLE) {
+            val clip = Path()
+            clip.addCircle(canvasW / 2f, canvasH / 2f, minOf(canvasW, canvasH) / 2f, Path.Direction.CW)
+            canvas.clipPath(clip)
+        } else {
+            canvas.clipRect(0f, 0f, canvasW, canvasH)
+        }
+        canvas.drawRect(0f, 0f, canvasW, canvasH, if (showChecker) checkerPaint else paperPaint)
+        for (spec in sceneProvider()) {
+            val bmp = celBitmap(spec.surfaceId) ?: continue
+            layerPaint.reset()
+            layerPaint.isFilterBitmap = true
+            layerPaint.alpha = (spec.opacity.coerceIn(0f, 1f) * 255f).toInt()
+            layerPaint.xfermode = when (spec.blendOrdinal) {
+                1 -> PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                2 -> PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+                4 -> PorterDuffXfermode(PorterDuff.Mode.ADD)
+                5 -> PorterDuffXfermode(PorterDuff.Mode.DARKEN)
+                6 -> PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
+                else -> null // NORMAL; OVERLAY/DIFFERENCE present as NORMAL on screen
+            }
+            if (spec.tintStrength > 0f) {
+                val tint = Color.rgb(
+                    (spec.tintR.coerceIn(0f, 1f) * 255f).toInt(),
+                    (spec.tintG.coerceIn(0f, 1f) * 255f).toInt(),
+                    (spec.tintB.coerceIn(0f, 1f) * 255f).toInt(),
+                )
+                layerPaint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_ATOP)
+            }
+            canvas.drawBitmap(bmp, 0f, 0f, layerPaint)
+        }
+        canvas.restore()
+    }
+
+    // --- Project save / load / export (synchronous; CPU store) ---------------
+
+    /**
+     * Saves [project] (document + cel pixels) to [file] as an `.foggerz` package.
+     * [onResult] is invoked on the calling (main) thread.
      */
     fun saveProject(project: Project, file: File, onResult: (Result<Unit>) -> Unit) {
-        runOnEngine { engine ->
-            val result = runCatching {
-                file.parentFile?.mkdirs()
-                BufferedOutputStream(FileOutputStream(file)).use { out ->
-                    ProjectPackage.write(project, engine.celImageIO(), out)
-                }
+        val result = runCatching {
+            file.parentFile?.mkdirs()
+            BufferedOutputStream(FileOutputStream(file)).use { out ->
+                ProjectPackage.write(project, engine.celImageIO(), out)
             }
-            onResult(result)
         }
+        onResult(result)
     }
 
     /**
-     * Loads an `.foggerz` package from [file], restoring cel pixels onto fresh GPU
-     * surfaces. Returns the decoded [Project] via [onResult] (on the GL thread). The
-     * package is fully parsed and staged BEFORE the engine is touched (see
-     * [loadStaged]), so a corrupt, truncated or newer-version file leaves the
-     * project currently on screen intact.
+     * Loads an `.foggerz` package from [file]. The package is fully parsed and
+     * staged BEFORE the store is touched (see [loadStaged]), so a corrupt,
+     * truncated or newer-version file leaves the open project intact.
      */
     fun loadProject(file: File, onResult: (Result<Project>) -> Unit) {
-        runOnEngine { engine ->
-            val result = runCatching {
-                BufferedInputStream(FileInputStream(file)).use { input -> loadStaged(engine, input) }
-            }
-            onResult(result)
-            requestRender()
+        val result = runCatching {
+            BufferedInputStream(FileInputStream(file)).use { input -> loadStaged(input) }
         }
+        onResult(result)
+        invalidate()
     }
 
-    /**
-     * Two-phase project load. Phase 1 parses the whole package into memory via a
-     * capturing [ProjectPackage.CelImageIO] — [ProjectPackage.read] only pushes
-     * pixels into the supplied IO, so nothing on the GPU is touched yet and any
-     * parse/validation failure throws with the current project unharmed. Phase 2
-     * (only after a successful parse) resets the engine, drops the previous
-     * project's context-loss backups so a later EGL recreation cannot resurrect
-     * its pixels into the new project, and replays the staged cel images.
-     */
-    private fun loadStaged(engine: PaintEngine, input: InputStream): Project {
+    /** Two-phase load: parse into memory first; only on success reset + replay. */
+    private fun loadStaged(input: InputStream): Project {
         val staged = LinkedHashMap<Long, ByteArray>()
         val stagingIo = object : ProjectPackage.CelImageIO {
             override fun encode(surfaceId: Long): ByteArray? = null
@@ -209,17 +274,14 @@ class CanvasView(
         }
         val project = ProjectPackage.read(stagingIo, input)
         engine.resetForLoad()
-        backupStore.clear()
         val io = engine.celImageIO()
         for ((id, bytes) in staged) io.decode(id, bytes)
         return project
     }
 
     /**
-     * Exports an animation to [file] in the given [format]. Rendering each frame happens
-     * on the GL thread; [drawListFor] maps a timeline frame index to its export draw list
-     * (typically `StudioState::buildExportDrawList`). [onResult] is invoked on the GL
-     * thread; the host marshals UI updates back to the main thread.
+     * Exports an animation to [file] in the given [format]; frames are flattened
+     * on the CPU via [drawListFor] (typically `StudioState::buildExportDrawList`).
      */
     fun exportAnimation(
         plan: ExportPlanner.ExportPlan,
@@ -229,59 +291,47 @@ class CanvasView(
         onProgress: ((Int, Int) -> Unit)? = null,
         onResult: (Result<File>) -> Unit,
     ) {
-        runOnEngine { engine ->
-            val result = runCatching {
-                file.parentFile?.mkdirs()
-                val renderer: (Int) -> IntArray = { frameIndex ->
-                    engine.renderFrameToArgb(drawListFor(frameIndex))
-                }
-                val progress = onProgress?.let { cb -> ExportManager.Progress { d, t -> cb(d, t) } }
-                when (format) {
-                    // MP4 needs a real file path (MediaMuxer), not a stream.
-                    ExportManager.ExportFormat.MP4 ->
-                        ExportManager.exportMp4(plan, file, renderer, progress)
-                    ExportManager.ExportFormat.GIF ->
-                        FileOutputStream(file).use { out -> ExportManager.exportGif(plan, out, renderer, progress) }
-                    ExportManager.ExportFormat.PNG_SEQUENCE ->
-                        FileOutputStream(file).use { out ->
-                            ExportManager.exportPngSequence(plan, out, frameRenderer = renderer, progress = progress)
-                        }
-                }
-                file
+        val result = runCatching {
+            file.parentFile?.mkdirs()
+            val renderer: (Int) -> IntArray = { frameIndex ->
+                engine.renderFrameToArgb(drawListFor(frameIndex))
             }
-            onResult(result)
+            val progress = onProgress?.let { cb -> ExportManager.Progress { d, t -> cb(d, t) } }
+            when (format) {
+                ExportManager.ExportFormat.MP4 ->
+                    ExportManager.exportMp4(plan, file, renderer, progress)
+                ExportManager.ExportFormat.GIF ->
+                    FileOutputStream(file).use { out -> ExportManager.exportGif(plan, out, renderer, progress) }
+                ExportManager.ExportFormat.PNG_SEQUENCE ->
+                    FileOutputStream(file).use { out ->
+                        ExportManager.exportPngSequence(plan, out, frameRenderer = renderer, progress = progress)
+                    }
+            }
+            file
         }
+        onResult(result)
     }
 
-    // --- Storage Access Framework (stream/fd) variants ----------------------
-    // SAF hands us content:// Uris; the host opens streams/fds from a ContentResolver and
-    // passes them here. These mirror the File-based methods but write to the given target.
+    // --- Storage Access Framework (stream/fd) variants ------------------------
 
     /** Saves the project to a SAF [out] stream (caller owns/closes the underlying Uri). */
     fun saveProjectTo(project: Project, out: OutputStream, onResult: (Result<Unit>) -> Unit) {
-        runOnEngine { engine ->
-            val result = runCatching {
-                BufferedOutputStream(out).use { ProjectPackage.write(project, engine.celImageIO(), it) }
-            }
-            onResult(result)
+        val result = runCatching {
+            BufferedOutputStream(out).use { ProjectPackage.write(project, engine.celImageIO(), it) }
         }
+        onResult(result)
     }
 
     /** Loads a project from a SAF [input] stream (staged; see [loadStaged]). */
     fun loadProjectFrom(input: InputStream, onResult: (Result<Project>) -> Unit) {
-        runOnEngine { engine ->
-            val result = runCatching {
-                BufferedInputStream(input).use { loadStaged(engine, it) }
-            }
-            onResult(result)
-            requestRender()
+        val result = runCatching {
+            BufferedInputStream(input).use { loadStaged(it) }
         }
+        onResult(result)
+        invalidate()
     }
 
-    /**
-     * Exports to a SAF target. GIF/PNG use the [out] stream; MP4 uses [fd] (MediaMuxer
-     * needs a seekable file descriptor). The caller supplies whichever the format needs.
-     */
+    /** Exports to a SAF target. GIF/PNG use [out]; MP4 uses [fd]. */
     fun exportAnimationTo(
         plan: ExportPlanner.ExportPlan,
         format: ExportManager.ExportFormat,
@@ -291,32 +341,37 @@ class CanvasView(
         onProgress: ((Int, Int) -> Unit)? = null,
         onResult: (Result<Unit>) -> Unit,
     ) {
-        runOnEngine { engine ->
-            val result = runCatching {
-                val renderer: (Int) -> IntArray = { frameIndex ->
-                    engine.renderFrameToArgb(drawListFor(frameIndex))
+        val result = runCatching {
+            val renderer: (Int) -> IntArray = { frameIndex ->
+                engine.renderFrameToArgb(drawListFor(frameIndex))
+            }
+            val progress = onProgress?.let { cb -> ExportManager.Progress { d, t -> cb(d, t) } }
+            when (format) {
+                ExportManager.ExportFormat.MP4 -> {
+                    val descriptor = requireNotNull(fd) { "MP4 export needs a FileDescriptor" }
+                    ExportManager.exportMp4(plan, descriptor, renderer, progress)
                 }
-                val progress = onProgress?.let { cb -> ExportManager.Progress { d, t -> cb(d, t) } }
-                when (format) {
-                    ExportManager.ExportFormat.MP4 -> {
-                        val descriptor = requireNotNull(fd) { "MP4 export needs a FileDescriptor" }
-                        ExportManager.exportMp4(plan, descriptor, renderer, progress)
-                    }
-                    ExportManager.ExportFormat.GIF -> {
-                        val stream = requireNotNull(out) { "GIF export needs an OutputStream" }
-                        ExportManager.exportGif(plan, stream, renderer, progress)
-                    }
-                    ExportManager.ExportFormat.PNG_SEQUENCE -> {
-                        val stream = requireNotNull(out) { "PNG export needs an OutputStream" }
-                        ExportManager.exportPngSequence(plan, stream, frameRenderer = renderer, progress = progress)
-                    }
+                ExportManager.ExportFormat.GIF -> {
+                    val stream = requireNotNull(out) { "GIF export needs an OutputStream" }
+                    ExportManager.exportGif(plan, stream, renderer, progress)
+                }
+                ExportManager.ExportFormat.PNG_SEQUENCE -> {
+                    val stream = requireNotNull(out) { "PNG export needs an OutputStream" }
+                    ExportManager.exportPngSequence(plan, stream, frameRenderer = renderer, progress = progress)
                 }
             }
-            onResult(result)
         }
+        onResult(result)
     }
 
-    // --- Viewport (pan / zoom / rotate) -------------------------------------
+    /** Clears every cel + history (New document). */
+    fun resetForNewDocument() {
+        engine.resetForLoad()
+        bitmapCache.clear()
+        invalidate()
+    }
+
+    // --- Viewport (pan / zoom / rotate) ---------------------------------------
 
     private var viewW = 1f
     private var viewH = 1f
@@ -327,7 +382,6 @@ class CanvasView(
     private var viewport: ViewportTransform = ViewportTransform.IDENTITY
         set(value) {
             field = value
-            renderer.viewport = value
             onViewportChanged?.invoke(value.scale)
         }
 
@@ -340,7 +394,7 @@ class CanvasView(
     /** Resets the view to frame the whole canvas (aspect-fit, no rotation). */
     fun fitToScreen() {
         viewport = ViewportTransform.fit(canvasW, canvasH, viewW, viewH)
-        requestRender()
+        invalidate()
     }
 
     /** Resets to 1:1 (100%) centered. */
@@ -348,7 +402,7 @@ class CanvasView(
         val bx = (viewW - canvasW) * 0.5f
         val by = (viewH - canvasH) * 0.5f
         viewport = ViewportTransform(1f, 0f, bx, by)
-        requestRender()
+        invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -361,7 +415,7 @@ class CanvasView(
         }
     }
 
-    // --- Input arbitration: 1 pointer draws, 2 pointers navigate ------------
+    // --- Input arbitration: 1 pointer draws, 2 pointers navigate --------------
 
     private enum class Mode { IDLE, DRAW, NAVIGATE, SHAPE }
     private var mode = Mode.IDLE
@@ -413,25 +467,21 @@ class CanvasView(
             MotionEvent.ACTION_DOWN -> {
                 when {
                     eyedropperActive -> {
-                        // Eyedropper: sample the colour under the finger; don't draw.
                         mode = Mode.IDLE
                         sampleColorAtView(event.getX(0), event.getY(0))
                     }
                     fillActive -> {
-                        // Bucket: flood-fill the active cel at the tap; don't draw.
                         mode = Mode.IDLE
                         floodFillAtView(event.getX(0), event.getY(0))
                     }
                     shapeMode != ShapeMode.FREE -> {
-                        // Shape tool: record the drag start; the stroke is
-                        // generated from the shape path on release.
                         mode = Mode.SHAPE
                         shapeStart = toCanvas(event.getX(0), event.getY(0))
                     }
                     else -> {
                         mode = Mode.DRAW
-                        renderer.post(CanvasRenderer.EngineEvent.Begin(cfg.targetSurfaceId, cfg.brush, cfg.color, sample(0)))
-                        requestRender()
+                        engine.beginStroke(cfg.targetSurfaceId, cfg.brush, cfg.color, sample(0))
+                        invalidate()
                     }
                 }
             }
@@ -439,7 +489,7 @@ class CanvasView(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // A second finger arrived: abandon any wet stroke and start navigating.
                 if (mode == Mode.DRAW) {
-                    renderer.post(CanvasRenderer.EngineEvent.End)
+                    engine.endStroke()
                 }
                 if (mode == Mode.SHAPE) shapeStart = null // shape drag cancelled
                 if (event.pointerCount >= 2) beginNavigation(event)
@@ -448,14 +498,14 @@ class CanvasView(
             MotionEvent.ACTION_MOVE -> when (mode) {
                 Mode.DRAW -> {
                     for (h in 0 until event.historySize) {
-                        renderer.post(CanvasRenderer.EngineEvent.Extend(sample(0, h)))
+                        engine.extendStroke(sample(0, h))
                     }
-                    renderer.post(CanvasRenderer.EngineEvent.Extend(sample(0)))
-                    requestRender()
+                    engine.extendStroke(sample(0))
+                    invalidate()
                 }
                 Mode.NAVIGATE -> {
                     updateNavigation(event)
-                    requestRender()
+                    invalidate()
                 }
                 Mode.SHAPE -> {} // path is generated on release
                 Mode.IDLE -> {}
@@ -470,14 +520,14 @@ class CanvasView(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (mode == Mode.DRAW) renderer.post(CanvasRenderer.EngineEvent.End)
+                if (mode == Mode.DRAW) engine.endStroke()
                 if (mode == Mode.SHAPE && event.actionMasked == MotionEvent.ACTION_UP) {
                     commitShape(event, cfg)
                 }
                 shapeStart = null
                 mode = Mode.IDLE
                 navIdA = -1; navIdB = -1
-                requestRender()
+                invalidate()
             }
 
             else -> return false
@@ -493,16 +543,14 @@ class CanvasView(
         if (pts.size < 2) return
         val raw = event.getPressure(0).coerceIn(0f, 1f)
         val pressure = if (raw <= 0f) 0.5f else raw
-        renderer.post(
-            CanvasRenderer.EngineEvent.Begin(
-                cfg.targetSurfaceId, cfg.brush, cfg.color,
-                InputSample(pts.first(), pressure, event.eventTime),
-            ),
+        engine.beginStroke(
+            cfg.targetSurfaceId, cfg.brush, cfg.color,
+            InputSample(pts.first(), pressure, event.eventTime),
         )
         for (p in pts.drop(1)) {
-            renderer.post(CanvasRenderer.EngineEvent.Extend(InputSample(p, pressure, event.eventTime)))
+            engine.extendStroke(InputSample(p, pressure, event.eventTime))
         }
-        renderer.post(CanvasRenderer.EngineEvent.End)
+        engine.endStroke()
     }
 
     /** Canvas-space sample points along a shape's outline (~4px spacing). */
@@ -533,13 +581,6 @@ class CanvasView(
             ShapeMode.FREE -> {}
         }
         return pts
-    }
-
-    /** Clears every GPU surface + history and drops context-loss backups (New). */
-    fun resetForNewDocument() {
-        runOnEngine { it.resetForLoad() }
-        backupStore.clear()
-        requestRender()
     }
 
     private fun beginNavigation(event: MotionEvent) {
