@@ -92,7 +92,7 @@ new gestures.
 
 ## Task queue (scoped, in order)
 
-### Task 1 — Finish upstream sync #1 (13 oversized files)
+### Task 1 — DONE 2026-12-01: upstream sync #1 completed (13 oversized files)
 Replace these files with their `artcraft-android/procraft` **main**
 versions as of 2026-11-30, byte-identical, one commit, nothing else in
 the commit:
@@ -100,9 +100,9 @@ the commit:
 `crates/engine/src/stroke.rs`, `crates/gpu/src/{canvas,scene}.rs`,
 `crates/gpu/tests/canvas.rs`,
 `android/app/src/main/java/io/github/artcraftandroid/procraft/canvas/CanvasViewModel.kt`.
-Verify with a diff against a fresh upstream checkout (empty diff for
-`crates/` + `android/`), then append the completion to the Sync #1 entry
-in `UPSTREAM-SYNC.md` in a second commit.
+Completed by Atlas: full-tree diff of the branch against the upstream
+snapshot is empty for `crates/` + `android/`; see the push-completion
+note in `UPSTREAM-SYNC.md`. Do not redo this task.
 
 ### Task 2 — Timeline drag-and-drop (see docs/FEATURE-REFERENCES.md)
 Implement the established timeline interactions natively in the Glass
