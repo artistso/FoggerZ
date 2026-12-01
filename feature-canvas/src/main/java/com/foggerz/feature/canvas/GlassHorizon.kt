@@ -35,6 +35,12 @@ import kotlin.math.sin
  * glass panels with a rim highlight, edge orbs that fan out into kid controls,
  * and the radial ring timeline. Every control built from these primitives
  * binds to a real state/engine function — no placeholder chrome.
+ *
+ * Provenance (Steven, 2026-11-30): Glass Horizon is his original theme — the
+ * name came to him directly; the colour pulls and camera effects are built on
+ * Christopher Nolan's and Steven Spielberg's cinematic themes; the puck UI is
+ * his own creation. It was built first as HTML/TypeScript, then converted —
+ * this native Kotlin implementation is the correction of that sequencing.
  */
 enum class GlassThemeKind { ROSE, BLUE, GRAPHITE }
 
