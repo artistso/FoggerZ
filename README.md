@@ -28,12 +28,20 @@ If you just landed here, this is the map:
 - **Current work lives on the branch `atlas/foggerz-p1-radial-apk` (PR #2)**
   until it merges to `main`: the Glass Horizon interface, the radial ring
   timeline, and the InkFrame feature ports all landed there first.
-- **Status (2026-11-29):** the Glass Horizon shell is live — themed glass
+- **Status (2026-11-30):** the Glass Horizon shell is live — themed glass
   backdrop, radial ring timeline, orb fans, Brush Lab, onion-skin studio,
-  layers, playback, save/load (`.foggerz`), MP4/GIF/PNG export. The brush
-  stroke path has just been rebuilt on a CPU rasterizer (the same proven
-  pixel path the flood fill uses) and is in final on-device verification.
-  The full app type-checks clean and **356 JVM unit tests pass**.
+  layers, playback, save/load (`.foggerz`), MP4/GIF/PNG export. On top of
+  that: autosave with session restore, the full radial timing suite
+  (recipes, variations, morphs, phrases, scores), Brush Engine V2's radius
+  continuity guard, an exportable session report (JSON/Markdown) that logs
+  every action, square/circle canvas shapes with a ring that follows the
+  canvas, and puck-form controls throughout — including the colour spiral
+  at the centre of the stage. The ProCraft base now tracks upstream daily
+  (see `UPSTREAM-SYNC.md`). The full app type-checks clean and **379 JVM
+  unit tests pass**. One defect is still open and instrumented: a drawn
+  stroke registers in the document but can vanish from the presentation —
+  the session report's per-stroke pixel probes exist to pin the exact
+  stage, and the fix follows that data.
 
 ## 🚀 Get the APK
 
@@ -49,13 +57,23 @@ CI builds the app in GitHub Actions (workflow **Foggerz App (Android APK)**):
 InkFrame's interface, native. A glass panel holds the canvas; everything
 else orbits it:
 
+> **Design provenance.** Glass Horizon is Steven's own original theme — the
+> name came to him directly. He built the colour pulls and camera effects on
+> Christopher Nolan's and Steven Spielberg's cinematic themes, and created
+> the puck UI himself: "so organic and new." His stated mistake was
+> sequencing — he built it first as HTML/TypeScript for the web, then tried
+> converting to Kotlin before AI platforms could assist with that kind of
+> conversion: "doing the impossible that is now easy today." The native
+> Kotlin implementation in this repo is the correction of that sequencing:
+> same design, native code.
+
 - **Radial ring timeline** — frames live on rings around the canvas
   (geometry ported from InkFrame's `radial-timeline.js`). Tap a slot to
   jump, drag to scrub, **ALL RINGS** shows every ring, PLAY runs the loop.
 - **TOOLS** (left orb) — brushes, brush library, eyedropper, bucket fill.
 - **LINE** (left orb) — freehand pen, or line / rectangle / ellipse shapes
   committed through the stroke engine.
-- **COLOR** (right orb) — HSV picker, swatches, recent colours.
+- **COLOR** (right orb) — Steven's colour composition: pucks on a golden-angle (Fibonacci) spiral at the centre of the stage — concept colours first, then recents — with a CUSTOM puck opening the precise HSV panel.
 - **FX** (right orb) — Onion Skin Studio: depth, ghost opacity, tint, and
   the five presets (Clean, Inbetween, Rough, Arc, Layer), plus the
   transparency checkerboard toggle.
