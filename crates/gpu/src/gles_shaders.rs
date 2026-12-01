@@ -14,7 +14,7 @@ const STORAGE_BUFFERS_MOST: usize = 8;
 /// Each shader module the app makes, as it makes it (label, source): the canvas's
 /// (`Pipelines::new`, `FragmentPipelines::new`), the brush store's, 3D painting's, the sphere's
 /// and the lighting's.
-const SHADERS: &[(&str, &str)] = &[
+pub(crate) const SHADERS: &[(&str, &str)] = &[
     ("stamp", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/stamp.wgsl"))),
     ("composite", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/composite.wgsl"))),
     ("display", include_str!("shaders/display.wgsl")),
@@ -225,6 +225,31 @@ fn the_drawn_copies_shaders_translate_for_opengl_es_3_1_and_3_2() {
     assert!(failed.is_empty(), "failed for OpenGL ES:\n{}", failed.join("\n"));
 }
 
+/// The shader the float formats Liquify's field and 3D painting's distances can take are checked
+/// with on OpenGL (ES) (see `float_reads.rs`) translates for GLSL ES 3.10 and 3.20 as well, its
+/// one-channel read too.
+#[test]
+fn the_float_reads_check_translates_for_opengl_es_3_1_and_3_2() {
+    let all = translate("float reads check", crate::float_reads::CHECK);
+    assert_eq!(all.len(), 4, "four entry points");
+    let failed: Vec<String> =
+        all.iter().flat_map(|t| t.failed.iter().map(move |why| format!("{}: {why}", t.entry))).collect();
+    assert!(failed.is_empty(), "failed for OpenGL ES:\n{}", failed.join("\n"));
+}
+
+/// The rule pass of a GPU without compute passes takes its rule as a constant, a pipeline for
+/// each, as the compute passes do, never from the part's list: read there, inside the loop over a
+/// tile's stamps, the Adreno 750's compiler (Vulkan and OpenGL ES alike) laid every stroke there
+/// fainter, a plain one by up to 50 steps of 8 bits and a faint build-up at little over half (the
+/// canvas's and 3D painting's old-GPU tests, run on one).
+#[test]
+fn the_fragment_rule_pass_takes_its_rule_as_a_constant() {
+    let source = include_str!("shaders/stamp_rule_frag.wgsl");
+    assert!(source.contains("override RULE: u32"));
+    assert!(source.contains("rule_laid(start, px, at, RULE)"));
+    assert!(!source.contains("rule_word(3u)"), "the rule read from the list");
+}
+
 /// The canvases' pipelines on a device held to the storage buffers an OpenGL ES device has (8 a
 /// stage) are made without an error, compute passes and all (a layout asking for more fails).
 #[test]
@@ -241,27 +266,25 @@ fn the_canvases_pipelines_fit_eight_storage_buffers_a_stage() {
     assert!(gpu.canvas_pipelines().computes(), "the compute passes gave way to the fragment passes");
 }
 
+/// A plugin shader read as the app reads it: its label, and its module or why it reads as none.
+pub(crate) type PluginModule = (String, Result<naga::Module, String>);
+
 /// Every plugin template, joined to the least code of its kind, and every bundled plugin's shader
-/// code, read as the app reads it, translates for GLSL ES 3.10 and 3.20 as well. (A plugin's
-/// shader that fails on a device is refused there alone, never taking the device's backend with
-/// it; this keeps the bundled ones drawing on OpenGL ES.)
-#[test]
-fn every_plugin_shader_translates_for_opengl_es_3_1_and_3_2() {
+/// code, read as the app reads it; and how many bundled plugin shaders there are.
+pub(crate) fn plugin_modules() -> (Vec<PluginModule>, usize) {
     let pixel = "fn pixel(colour: vec4<f32>, at: vec2<f32>) -> vec4<f32> { return colour; }";
     let table = "fn pixel(colour: vec4<f32>, at: vec2<f32>) -> vec4<f32> { return colour * table(0, at.x); }";
     let picture = "fn picture(at: vec2<f32>) -> vec4<f32> { return vec4<f32>(at * picture_size() / 8.0, 0.0, 1.0); }";
-    let mut all = Vec::new();
-    let templates = [
-        ("plugin_filter_1", crate::read_filter(pixel, &[]).map(|c| c.module().clone())),
-        ("plugin_filter_layer_17", crate::read_layer_filter(pixel, &[]).map(|c| c.module().clone())),
-        ("plugin_filter_layer_18", crate::read_layer_table_filter(table, &[]).map(|c| c.module().clone())),
-        ("plugin_picture_2", crate::read_picture(picture).map(|c| c.module().clone())),
-        ("plugin_picture_6", crate::read_picture_given(picture, &[]).map(|c| c.module().clone())),
+    let mut all: Vec<PluginModule> = vec![
+        ("plugin_filter_1".to_owned(), crate::read_filter(pixel, &[]).map(|c| c.module().clone())),
+        ("plugin_filter_layer_17".to_owned(), crate::read_layer_filter(pixel, &[]).map(|c| c.module().clone())),
+        ("plugin_filter_layer_18".to_owned(), crate::read_layer_table_filter(table, &[]).map(|c| c.module().clone())),
+        ("plugin_picture_2".to_owned(), crate::read_picture(picture).map(|c| c.module().clone())),
+        ("plugin_picture_6".to_owned(), crate::read_picture_given(picture, &[]).map(|c| c.module().clone())),
     ];
-    for (label, read) in templates {
-        match read {
-            Ok(module) => all.extend(translate_module(label, &module)),
-            Err(why) => all.extend(failed(label, format!("reading: {why}"))),
+    for (_, read) in &mut all {
+        if let Err(why) = read {
+            *why = format!("reading: {why}");
         }
     }
     // the bundled plugins' code, given the values it reads (`v.<name>`), as the first kind it
@@ -280,7 +303,13 @@ fn every_plugin_shader_translates_for_opengl_es_3_1_and_3_2() {
     }
     files.sort();
     for path in &files {
-        let text = std::fs::read_to_string(path).unwrap();
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) => {
+                all.push((path.display().to_string(), Err(format!("reading: {e}"))));
+                continue;
+            }
+        };
         let mut keys: Vec<String> = text
             .match_indices("v.")
             .filter(|(at, _)| {
@@ -299,21 +328,35 @@ fn every_plugin_shader_translates_for_opengl_es_3_1_and_3_2() {
             .or_else(|_| crate::read_filter(&text, &keys))
             .map(|c| c.module().clone())
             .or_else(|_| crate::read_picture_given(&text, &keys).map(|c| c.module().clone()))
-            .or_else(|_| crate::read_picture(&text).map(|c| c.module().clone()));
+            .or_else(|_| crate::read_picture(&text).map(|c| c.module().clone()))
+            .map_err(|why| format!("reads as no kind of plugin code: {why}"));
+        all.push((label, read));
+    }
+    (all, files.len())
+}
+
+/// Every plugin template, joined to the least code of its kind, and every bundled plugin's shader
+/// code, read as the app reads it, translates for GLSL ES 3.10 and 3.20 as well. (A plugin's
+/// shader that fails on a device is refused there alone, never taking the device's backend with
+/// it; this keeps the bundled ones drawing on OpenGL ES.)
+#[test]
+fn every_plugin_shader_translates_for_opengl_es_3_1_and_3_2() {
+    let (modules, files) = plugin_modules();
+    let mut all = Vec::new();
+    for (label, read) in &modules {
         match read {
-            Ok(module) => all.extend(translate_module(&label, &module)),
-            Err(why) => all.extend(failed(&label, format!("reads as no kind of plugin code: {why}"))),
+            Ok(module) => all.extend(translate_module(label, module)),
+            Err(why) => all.extend(failed(label, why.clone())),
         }
     }
     let failed: Vec<String> =
         all.iter().flat_map(|t| t.failed.iter().map(move |why| format!("{}: {why}", t.entry))).collect();
     println!(
-        "5 plugin templates and {} bundled plugin shaders: {} entry points, {} translations, {} failed",
-        files.len(),
+        "5 plugin templates and {files} bundled plugin shaders: {} entry points, {} translations, {} failed",
         all.len(),
         all.len() * 2,
         failed.len()
     );
-    assert!(files.len() >= 40, "only {} bundled plugin shaders found", files.len());
+    assert!(files >= 40, "only {files} bundled plugin shaders found");
     assert!(failed.is_empty(), "failed for OpenGL ES:\n{}", failed.join("\n"));
 }
