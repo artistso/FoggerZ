@@ -63,6 +63,21 @@ object PlaybackOps {
      *
      * @return (nextFrame, stillPlaying)
      */
+    /**
+     * Ping-pong advance: moves one frame in [direction] (+1/-1), bouncing at
+     * the range ends. Returns (nextFrame, newDirection). A single-frame range
+     * stays put.
+     */
+    fun nextPingPong(current: Int, range: IntRange, direction: Int): Pair<Int, Int> {
+        if (current < range.first || current > range.last) return range.first to 1
+        if (range.first == range.last) return current to direction
+        var dir = if (direction < 0) -1 else 1
+        var next = current + dir
+        if (next > range.last) { dir = -1; next = current - 1 }
+        if (next < range.first) { dir = 1; next = current + 1 }
+        return next to dir
+    }
+
     fun nextFrame(current: Int, range: IntRange, loop: Boolean): Pair<Int, Boolean> {
         if (current < range.first || current > range.last) return range.first to true
         val next = current + 1
