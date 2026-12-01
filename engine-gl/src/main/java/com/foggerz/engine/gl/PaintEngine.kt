@@ -1,6 +1,7 @@
 package com.foggerz.engine.gl
 
 import android.content.Context
+import android.opengl.GLES30
 import com.foggerz.core.common.DirtyRegion
 import com.foggerz.core.common.FloodFill
 import com.foggerz.core.common.IntRect
@@ -77,6 +78,8 @@ class PaintEngine(
          *  document right after this stroke (sampled) — splits "pixels are
          *  in the cel texture" from "the compositor presents them". */
         val flattenNonTransparent: Int = -1,
+        /** Probe v2 detail: spec list, single-cel flatten, GL errors, surface identity. */
+        val probeDetail: String = "",
     )
 
     @Volatile var lastStrokeStats: StrokeStats? = null
@@ -180,9 +183,11 @@ class PaintEngine(
                 val (beforeCount, _) = countNonTransparent(before)
                 val (afterCount, sampled) = countNonTransparent(after)
                 var flattenCount = -1
+                var probeDetail = ""
                 val provider = drawListProvider
                 if (provider != null) {
-                    val argb = renderFrameToArgb(provider())
+                    val specs = provider()
+                    val argb = renderFrameToArgb(specs)
                     var fc = 0
                     var i = 0
                     while (i < argb.size) {
@@ -190,6 +195,20 @@ class PaintEngine(
                         i += 16
                     }
                     flattenCount = fc
+                    // Probe v2: flatten ONLY this stroke's cel; watch GL errors
+                    // and whether the spec list points at this very surface.
+                    GLES30.glGetError()
+                    val single = renderFrameToArgb(
+                        listOf(LayerDrawSpec(celId, 1f, 0)),
+                    )
+                    var sc = 0
+                    for (px in single) if ((px ushr 24) > 0) sc++
+                    val err = GLES30.glGetError()
+                    val specDesc = specs.joinToString(",") {
+                        "${it.surfaceId}:${it.opacity}:${it.blendOrdinal}:${it.tintStrength}"
+                    }
+                    probeDetail = "specs[$specDesc] single=$sc err=$err" +
+                        " identity=${surfaces[celId] === cel} surfaces=${surfaces.size}"
                 }
                 val stats = StrokeStats(
                     dabCount = dabIndex,
@@ -199,6 +218,7 @@ class PaintEngine(
                     afterNonTransparent = afterCount,
                     sampledPixels = sampled,
                     flattenNonTransparent = flattenCount,
+                    probeDetail = probeDetail,
                 )
                 lastStrokeStats = stats
                 onStrokeStats?.invoke(stats)
