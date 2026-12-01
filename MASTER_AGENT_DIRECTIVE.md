@@ -1,7 +1,7 @@
 # MASTER AGENT DIRECTIVE — artistso Ecosystem (Foggerz adaptation)
 
 Author / Owner: Steven Owens (@soquarky, artistso.com)
-Target agents: Google Jules, Muse, Atlas, and all automated repository workers
+Target agents: Muse, Atlas, and all automated repository workers
 Purpose: eliminate AI coding regressions, protect the InkFrame UI layer,
 and standardize how agents work across Steven's repositories.
 
