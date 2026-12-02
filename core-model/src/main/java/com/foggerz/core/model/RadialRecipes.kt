@@ -63,6 +63,98 @@ object RadialRecipes {
 
     fun valuesSignature(values: List<Int>): String = normalizeValues(values).joinToString(",")
 
+    // -- Library persistence (JSON text; the TIMING panel's store) ---------
+
+    private fun escapeJson(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            when (ch) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private fun unescapeJson(value: String): String {
+        if (!value.contains('\\')) return value
+        val out = StringBuilder(value.length)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '\\' && i + 1 < value.length) {
+                when (value[i + 1]) {
+                    '"' -> out.append('"')
+                    '\\' -> out.append('\\')
+                    'n' -> out.append('\n')
+                    'r' -> out.append('\r')
+                    't' -> out.append('\t')
+                    else -> out.append(value[i + 1])
+                }
+                i += 2
+            } else {
+                out.append(ch)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    /** Serializes the library for storage. Inverse of [decodeLibrary]. */
+    fun encodeLibrary(recipes: List<TimingRecipe>): String = buildString {
+        append('[')
+        recipes.forEachIndexed { index, recipe ->
+            if (index > 0) append(',')
+            append("{\"id\":\"").append(escapeJson(recipe.id))
+            append("\",\"name\":\"").append(escapeJson(recipe.name))
+            append("\",\"values\":[").append(recipe.values.joinToString(","))
+            append("],\"created\":").append(recipe.createdAtEpochMs)
+            append(",\"updated\":").append(recipe.updatedAtEpochMs)
+            append('}')
+        }
+        append(']')
+    }
+
+    /**
+     * Parses a library written by [encodeLibrary]. Tolerant by design:
+     * malformed entries are dropped and the survivors sanitized; a wholly
+     * unreadable payload yields an empty list (callers keep their seeds).
+     */
+    fun decodeLibrary(json: String?, nowEpochMs: Long): List<TimingRecipe> {
+        if (json.isNullOrBlank()) return emptyList()
+        val stringField = Regex("\"(id|name)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val valuesField = Regex("\"values\"\\s*:\\s*\\[([0-9,\\s-]*)\\]")
+        val numberField = Regex("\"(created|updated)\"\\s*:\\s*(-?[0-9]+)")
+        val parsed = ArrayList<TimingRecipe>()
+        var cursor = 0
+        while (true) {
+            val open = json.indexOf('{', cursor)
+            if (open < 0) break
+            val close = json.indexOf('}', open)
+            if (close < 0) break
+            val obj = json.substring(open, close + 1)
+            cursor = close + 1
+            val fields = stringField.findAll(obj).associate { it.groupValues[1] to unescapeJson(it.groupValues[2]) }
+            val id = fields["id"] ?: continue
+            val values = valuesField.find(obj)?.groupValues?.get(1)
+                ?.split(',')?.mapNotNull { it.trim().toIntOrNull() } ?: continue
+            val numbers = numberField.findAll(obj).associate { it.groupValues[1] to (it.groupValues[2].toLongOrNull() ?: 0L) }
+            parsed.add(
+                TimingRecipe(
+                    id = id,
+                    name = fields["name"] ?: "",
+                    values = values,
+                    createdAtEpochMs = numbers["created"] ?: nowEpochMs,
+                    updatedAtEpochMs = numbers["updated"] ?: numbers["created"] ?: nowEpochMs,
+                ),
+            )
+        }
+        if (parsed.isEmpty()) return emptyList()
+        return sanitizeLibrary(parsed, nowEpochMs)
+    }
+
     private fun uniqueText(
         base: String,
         seen: Set<String>,
