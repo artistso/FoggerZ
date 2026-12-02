@@ -21,7 +21,9 @@ import com.foggerz.core.model.Project
 import com.foggerz.core.model.RecentColors
 import com.foggerz.core.model.RgbaColor
 import com.foggerz.core.model.Scene
+import com.foggerz.core.model.PhraseSegment
 import com.foggerz.core.model.RadialPattern
+import com.foggerz.core.model.RadialPhrases
 import com.foggerz.core.model.RadialRecipes
 import com.foggerz.core.model.TimingRecipe
 import com.foggerz.core.model.RadialPatterns
@@ -67,7 +69,7 @@ class StudioState : ViewModel() {
 
     /** Timing recipes (radial-timing-recipes.js): seeded with the built-in
      *  patterns; SAVE RHYTHM in the TIMING panel appends the active layer's
-     *  current rhythm. Session-scoped for now. */
+     *  current rhythm. Persisted by the screen (SharedPreferences JSON). */
     val timingRecipes = mutableStateListOf<TimingRecipe>().apply {
         addAll(RadialPatterns.PATTERNS.map { TimingRecipe(it.id, it.label, it.values) })
     }
@@ -99,6 +101,39 @@ class StudioState : ViewModel() {
         timingRecipes.clear()
         timingRecipes.addAll(cleaned)
         statusMessage = "Recipe saved: ${cleaned.last().name} (${values.joinToString(",")})"
+    }
+
+    /**
+     * Compiles phrase [segments] against the recipe library
+     * (radial-timing-phrases.js), stores the result as a recipe, and
+     * applies it to the active layer.
+     */
+    fun buildPhrase(segments: List<PhraseSegment>) {
+        val phrase = RadialPhrases.createPhrase(segments, timingRecipes)
+        if (phrase == null) {
+            statusMessage = "Add a segment first"
+            return
+        }
+        val candidate = TimingRecipe(
+            id = RadialRecipes.cleanId(phrase.id),
+            name = phrase.label,
+            values = phrase.values,
+        )
+        val cleaned = RadialRecipes.sanitizeLibrary(timingRecipes + candidate, System.currentTimeMillis())
+        timingRecipes.clear()
+        timingRecipes.addAll(cleaned)
+        val stored = cleaned.firstOrNull { it.name == candidate.name } ?: cleaned.last()
+        applyHoldPattern(stored.toPattern())
+        logEvent("phrase compiled: ${stored.name}")
+        statusMessage = "Phrase: ${stored.name}"
+    }
+
+    /** Replaces the recipe library (persistence restore), sanitized. */
+    fun replaceRecipes(recipes: List<TimingRecipe>) {
+        val cleaned = RadialRecipes.sanitizeLibrary(recipes, System.currentTimeMillis())
+        if (cleaned.isEmpty()) return
+        timingRecipes.clear()
+        timingRecipes.addAll(cleaned)
     }
 
     /**
