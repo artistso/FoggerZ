@@ -1,0 +1,95 @@
+name: Foggerz Release (published APK)
+
+# Publishes the Foggerz app at the repository root (Kotlin / Jetpack Compose).
+# This is separate from release.yml, which publishes the Procraaft app under
+# android/, and from foggerz-app.yml, which builds the debug test APK.
+#
+# Pushing a version tag (v0.1.0, v0.2.0, v1.0.0, ...) runs the unit tests,
+# builds the release APK, and creates a DRAFT GitHub Release named after the
+# tag with the APK + SHA256SUMS.txt attached. Review the draft on GitHub and
+# publish it when ready — nothing goes public automatically.
+#
+# A manual run (Actions > Foggerz Release > Run workflow) is a dry run: it
+# builds the release APK at the version in app/build.gradle.kts and keeps it
+# as the run's artifact; it creates no release.
+#
+# Signing: the release build uses the real key when these repository secrets
+# are set (app/build.gradle.kts reads the FOGGERZ_* env vars):
+#   FOGGERZ_KEYSTORE_BASE64    base64 of the .jks keystore file
+#   FOGGERZ_KEYSTORE_PASSWORD  keystore password
+#   FOGGERZ_KEY_ALIAS          key alias inside the keystore
+#   FOGGERZ_KEY_PASSWORD       key password
+# Without them the APK falls back to debug signing — installable for smoke
+# tests, but NOT a publishable identity (every CI runner's debug key differs,
+# so users could not update in place). The build summary says which happened.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: foggerz-release-${{ github.ref }}
+  # never cancel a release halfway; a newer push waits its turn
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Foggerz (unit tests, release APK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests (all modules)
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Decode release keystore (if configured)
+        env:
+          FOGGERZ_KEYSTORE_BASE64: ${{ secrets.FOGGERZ_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$FOGGERZ_KEYSTORE_BASE64" ]; then
+            printf '%s' "$FOGGERZ_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/foggerz-release.jks"
+            echo "FOGGERZ_KEYSTORE=$RUNNER_TEMP/foggerz-release.jks" >> "$GITHUB_ENV"
+            echo "Release signing: real keystore configured." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::FOGGERZ_KEYSTORE_BASE64 secret not set — APK will be DEBUG-signed (not publishable)."
+            echo "Release signing: DEBUG fallback (no keystore secret)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Release APK
+        env:
+          FOGGERZ_KEYSTORE_PASSWORD: ${{ secrets.FOGGERZ_KEYSTORE_PASSWORD }}
+          FOGGERZ_KEY_ALIAS: ${{ secrets.FOGGERZ_KEY_ALIAS }}
+          FOGGERZ_KEY_PASSWORD: ${{ secrets.FOGGERZ_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Stage release files
+        id: stage
+        run: |
+          version="$(sed -n 's/^val baseVersionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/foggerz-$version-android.apk"
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Foggerz v$version release APK:" >> "$GITHUB_STEP_SUMMARY"
+          cat dist/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foggerz-release-apk
+          path: dist/
+          if-no-files-found: error
+      - name: Draft GitHub Release (tags only)
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: Foggerz v${{ steps.stage.outputs.version }}
+          files: |
+            dist/foggerz-${{ steps.stage.outputs.version }}-android.apk
+            dist/SHA256SUMS.txt
