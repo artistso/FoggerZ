@@ -72,6 +72,7 @@ import androidx.compose.material3.TextButton
 import com.foggerz.core.common.CanvasShape
 import com.foggerz.core.model.BrushAdjustments
 import com.foggerz.core.model.Project
+import com.foggerz.core.model.RadialRecipes
 import com.foggerz.core.model.OnionSkinSettings
 import com.foggerz.core.model.Hsv
 import com.foggerz.core.model.RgbaColor
@@ -353,6 +354,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
         if (prefs.contains("color_argb")) {
             state.color = RgbaColor.fromArgb(prefs.getInt("color_argb", 0))
         }
+        // Restore the timing recipe library (recipes + compiled phrases).
+        prefs.getString("timing_recipes", null)?.let { stored ->
+            state.replaceRecipes(RadialRecipes.decodeLibrary(stored, System.currentTimeMillis()))
+        }
         // Restore the autosaved session, if one exists.
         if (autosaveFile.exists()) {
             var view: CanvasView? = null
@@ -375,6 +380,15 @@ fun StudioScreen(state: StudioState = viewModel()) {
             .edit()
             .putString("brush_id", state.brush.id)
             .putInt("color_argb", state.color.toArgb())
+            .apply()
+    }
+    // Persist the recipe library whenever it changes (debounced).
+    val recipesFingerprint = state.timingRecipes.joinToString("|") { "${it.id}:${it.name}:${it.values.hashCode()}" }
+    LaunchedEffect(recipesFingerprint) {
+        kotlinx.coroutines.delay(800)
+        context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("timing_recipes", RadialRecipes.encodeLibrary(state.timingRecipes))
             .apply()
     }
     LaunchedEffect(state.project) {
