@@ -28,20 +28,24 @@ If you just landed here, this is the map:
 - **Current work lives on the branch `atlas/foggerz-p1-radial-apk` (PR #2)**
   until it merges to `main`: the Glass Horizon interface, the radial ring
   timeline, and the InkFrame feature ports all landed there first.
-- **Status (2026-11-30):** the Glass Horizon shell is live — themed glass
-  backdrop, radial ring timeline, orb fans, Brush Lab, onion-skin studio,
-  layers, playback, save/load (`.foggerz`), MP4/GIF/PNG export. On top of
-  that: autosave with session restore, the full radial timing suite
-  (recipes, variations, morphs, phrases, scores), Brush Engine V2's radius
-  continuity guard, an exportable session report (JSON/Markdown) that logs
-  every action, square/circle canvas shapes with a ring that follows the
-  canvas, and puck-form controls throughout — including the colour spiral
-  at the centre of the stage. The ProCraft base now tracks upstream daily
-  (see `UPSTREAM-SYNC.md`). The full app type-checks clean and **379 JVM
-  unit tests pass**. One defect is still open and instrumented: a drawn
-  stroke registers in the document but can vanish from the presentation —
-  the session report's per-stroke pixel probes exist to pin the exact
-  stage, and the fix follows that data.
+- **Status (2026-12-02):** FoggerZ draws, animates, and ships. The canvas
+  runs on a CPU paint engine (the GL presentation path was replaced after
+  its probes contradicted each other; strokes now persist, verified on
+  device). Glass Horizon throughout: themed glass backdrop, radial ring
+  timeline with cel drag-move and radial exposure stretch, orb fans
+  (TOOLS / LINE / COLOR / FX / ACTIONS / THEMES — device-verified, with
+  tap telemetry in the session report), a multi-track exposure sheet with
+  drag, stretch, cross-layer transfer and linked cels, Brush Lab with
+  brush items in puck / card / belt views, onion-skin studio, colour
+  science ramps, the Light Sphere control, motion-blur playback, ping-pong
+  and loop playback, layer lock and merge-down, autosave with session
+  restore, save/load (`.foggerz`), MP4/GIF/PNG export, and the radial
+  timing suite (recipes, variations, morphs, and a phrase builder that
+  chains recipes into one rhythm; the recipe library persists across
+  sessions). The ProCraft base tracks upstream (see `UPSTREAM-SYNC.md`).
+  The full app type-checks clean and **402 JVM unit tests pass**. A signed
+  release pipeline (`Foggerz Release (published APK)`) dry-runs green; the
+  v0.1.0 draft release follows once the signing secrets are in place.
 
 ## 🚀 Get the APK
 
