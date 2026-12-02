@@ -155,9 +155,48 @@ data class FanKid(val label: String, val selected: Boolean = false, val onClick:
 
 enum class FanSide { LEFT, RIGHT }
 
+/** One placed fan puck: centre (dp, from the stage's top-left) + puck diameter. */
+data class FanPuckSpot(val cx: androidx.compose.ui.unit.Dp, val cy: androidx.compose.ui.unit.Dp, val puck: androidx.compose.ui.unit.Dp, val index: Int)
+
+/**
+ * The fan's geometry, shared by [OrbFan] (which draws it) and by
+ * StudioScreen's ring gesture handler (which must never eat a tap that
+ * lands on a puck or an orb). Two concentric arcs — 5 inner (98.dp radius,
+ * 46.dp pucks), the rest outer (156.dp, 50.dp) — Fibonacci counts, spread
+ * over 124°, anchored at the orb's centre: x = 27.dp from the stage edge
+ * (the orb column is 54.dp wide), y = stage centre + [anchorNudgeY].
+ */
+fun fanPuckSpots(
+    count: Int,
+    side: FanSide,
+    anchorNudgeY: androidx.compose.ui.unit.Dp,
+    stageW: androidx.compose.ui.unit.Dp,
+    stageH: androidx.compose.ui.unit.Dp,
+): List<FanPuckSpot> {
+    if (count <= 0) return emptyList()
+    val anchorX = if (side == FanSide.LEFT) 27.dp else stageW - 27.dp
+    val anchorY = stageH / 2 + anchorNudgeY
+    val dir = if (side == FanSide.LEFT) 1.0 else -1.0
+    return List(count) { i ->
+        val inner = i < 5
+        val radius = if (inner) 98.dp else 156.dp
+        val puck = if (inner) 46.dp else 50.dp
+        val j = if (inner) i else i - 5
+        val arcCount = if (inner) minOf(count, 5) else count - 5
+        val frac = if (arcCount == 1) 0.5f else j.toFloat() / (arcCount - 1)
+        val rad = Math.toRadians(-62.0 + frac * 124.0)
+        FanPuckSpot(
+            cx = anchorX + radius * (cos(rad) * dir).toFloat(),
+            cy = anchorY + radius * sin(rad).toFloat(),
+            puck = puck,
+            index = i,
+        )
+    }
+}
+
 /**
  * A radial fan of kid chips arcing away from an edge orb. LEFT fans open
- * rightward, RIGHT fans open leftward; kids spread over a 120° arc.
+ * rightward, RIGHT fans open leftward; kids spread over a 124° arc.
  */
 @Composable
 fun OrbFan(
@@ -165,6 +204,7 @@ fun OrbFan(
     palette: GlassPalette,
     side: FanSide,
     anchorNudgeY: androidx.compose.ui.unit.Dp = 0.dp,
+    onKidTap: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (kids.isEmpty()) return
@@ -172,67 +212,47 @@ fun OrbFan(
     // concentric arcs (5 inner, 8 outer — Fibonacci counts), fills cycling
     // the concept colour selector: deep magenta, rose quartz, shadow
     // magenta, blush white, forbidden deep violet (palette tokens, so the
-    // blue/graphite themes recolour too).
-    //
-    // The fan is a FULL-STAGE overlay anchored at the orb's centre, with the
-    // arc radii in dp. (The previous form anchored a 1.dp box at the stage
-    // edge and placed kids by PIXEL offsets — 94px ≈ 33dp on a tablet — so
-    // the fan collapsed into an overlapping cluster at the orb and most
-    // kids could not be tapped. Steven, 2026-12-01: "most of the orbs don't
-    // work, there's no Fibonacci sequence that we used to have.")
+    // blue/graphite themes recolour too). Geometry lives in fanPuckSpots
+    // so the gesture layer can agree with the drawing, exactly.
     val puckColors = listOf(
         palette.accentDeep, palette.rose, palette.accent, palette.blush, palette.violet,
     )
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val anchorX = if (side == FanSide.LEFT) 30.dp else maxWidth - 30.dp
-        val anchorY = maxHeight / 2 + anchorNudgeY
-        @Composable fun place(
-            list: List<FanKid>,
-            radius: androidx.compose.ui.unit.Dp,
-            puck: androidx.compose.ui.unit.Dp,
-            offsetBase: Int,
-        ) {
-            list.forEachIndexed { i, kid ->
-                val frac = if (list.size == 1) 0.5f else i.toFloat() / (list.size - 1)
-                val spread = -62.0 + frac * 124.0 // degrees from horizontal
-                val rad = Math.toRadians(spread)
-                val dir = if (side == FanSide.LEFT) 1.0 else -1.0
-                val cx = anchorX + radius * (cos(rad) * dir).toFloat()
-                val cy = anchorY + radius * sin(rad).toFloat()
-                val fill = puckColors[(offsetBase + i) % puckColors.size]
-                val lightPuck = fill == palette.rose || fill == palette.blush
-                Column(
-                    modifier = Modifier.offset(x = cx - puck / 2, y = cy - puck / 2),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+        val spots = fanPuckSpots(kids.size, side, anchorNudgeY, maxWidth, maxHeight)
+        for (spot in spots) {
+            val kid = kids[spot.index]
+            val colorIndex = if (spot.index < 5) spot.index else 2 + (spot.index - 5)
+            val fill = puckColors[colorIndex % puckColors.size]
+            val lightPuck = fill == palette.rose || fill == palette.blush
+            Column(
+                modifier = Modifier.offset(x = spot.cx - spot.puck / 2, y = spot.cy - spot.puck / 2),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(spot.puck)
+                        .clip(CircleShape)
+                        .background(
+                            if (kid.selected) palette.accentBrush
+                            else Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.72f))),
+                        )
+                        .border(1.5.dp, palette.rim, CircleShape)
+                        .clickable { onKidTap(kid.label); kid.onClick() },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(puck)
-                            .clip(CircleShape)
-                            .background(
-                                if (kid.selected) palette.accentBrush
-                                else Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.72f))),
-                            )
-                            .border(1.5.dp, palette.rim, CircleShape)
-                            .clickable(onClick = kid.onClick),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (kid.label.length <= 4) {
-                            Text(
-                                text = kid.label,
-                                color = if (lightPuck && !kid.selected) palette.deepBg else Color.White,
-                                fontSize = 9.sp,
-                            )
-                        }
+                    if (kid.label.length <= 4) {
+                        Text(
+                            text = kid.label,
+                            color = if (lightPuck && !kid.selected) palette.deepBg else Color.White,
+                            fontSize = 9.sp,
+                        )
                     }
-                    if (kid.label.length > 4) {
-                        Text(text = kid.label, color = palette.blush, fontSize = 8.sp)
-                    }
+                }
+                if (kid.label.length > 4) {
+                    Text(text = kid.label, color = palette.blush, fontSize = 8.sp)
                 }
             }
         }
-        place(kids.take(5), 98.dp, 46.dp, 0)
-        place(kids.drop(5), 156.dp, 50.dp, 2)
     }
 }
 
