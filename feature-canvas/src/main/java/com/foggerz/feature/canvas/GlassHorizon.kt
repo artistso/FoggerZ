@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -163,6 +164,7 @@ fun OrbFan(
     kids: List<FanKid>,
     palette: GlassPalette,
     side: FanSide,
+    anchorNudgeY: androidx.compose.ui.unit.Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     if (kids.isEmpty()) return
@@ -171,24 +173,36 @@ fun OrbFan(
     // the concept colour selector: deep magenta, rose quartz, shadow
     // magenta, blush white, forbidden deep violet (palette tokens, so the
     // blue/graphite themes recolour too).
+    //
+    // The fan is a FULL-STAGE overlay anchored at the orb's centre, with the
+    // arc radii in dp. (The previous form anchored a 1.dp box at the stage
+    // edge and placed kids by PIXEL offsets — 94px ≈ 33dp on a tablet — so
+    // the fan collapsed into an overlapping cluster at the orb and most
+    // kids could not be tapped. Steven, 2026-12-01: "most of the orbs don't
+    // work, there's no Fibonacci sequence that we used to have.")
     val puckColors = listOf(
         palette.accentDeep, palette.rose, palette.accent, palette.blush, palette.violet,
     )
-    Box(modifier = modifier.size(1.dp)) {
-        @Composable fun place(list: List<FanKid>, radius: Float, puck: androidx.compose.ui.unit.Dp, offsetBase: Int) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val anchorX = if (side == FanSide.LEFT) 30.dp else maxWidth - 30.dp
+        val anchorY = maxHeight / 2 + anchorNudgeY
+        @Composable fun place(
+            list: List<FanKid>,
+            radius: androidx.compose.ui.unit.Dp,
+            puck: androidx.compose.ui.unit.Dp,
+            offsetBase: Int,
+        ) {
             list.forEachIndexed { i, kid ->
                 val frac = if (list.size == 1) 0.5f else i.toFloat() / (list.size - 1)
-                val spread = -62f + frac * 124f // degrees from horizontal
-                val rad = Math.toRadians(spread.toDouble())
-                val dir = if (side == FanSide.LEFT) 1f else -1f
-                val x = (cos(rad) * radius * dir).roundToInt()
-                val y = (sin(rad) * radius).roundToInt()
+                val spread = -62.0 + frac * 124.0 // degrees from horizontal
+                val rad = Math.toRadians(spread)
+                val dir = if (side == FanSide.LEFT) 1.0 else -1.0
+                val cx = anchorX + radius * (cos(rad) * dir).toFloat()
+                val cy = anchorY + radius * sin(rad).toFloat()
                 val fill = puckColors[(offsetBase + i) % puckColors.size]
                 val lightPuck = fill == palette.rose || fill == palette.blush
                 Column(
-                    modifier = Modifier
-                        .offset { IntOffset(x, y) }
-                        .offset(-(puck / 2), -(puck / 2)),
+                    modifier = Modifier.offset(x = cx - puck / 2, y = cy - puck / 2),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -217,8 +231,8 @@ fun OrbFan(
                 }
             }
         }
-        place(kids.take(5), 94f, 44.dp, 0)
-        place(kids.drop(5), 144f, 48.dp, 2)
+        place(kids.take(5), 98.dp, 46.dp, 0)
+        place(kids.drop(5), 156.dp, 50.dp, 2)
     }
 }
 
