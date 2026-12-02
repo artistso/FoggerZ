@@ -488,7 +488,7 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
     val selected = recipes.firstOrNull { it.id == selectedRecipeId } ?: recipes.firstOrNull()
     val morphA = recipes.firstOrNull { it.id == morphAId } ?: selected
     val morphB = recipes.firstOrNull { it.id == morphBId } ?: recipes.getOrNull(1) ?: selected
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 530.dp)) {
+    GlassCard(palette, Modifier.size(width = 264.dp, height = 566.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("FPS", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -557,6 +557,11 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                 GlassChip("SET IN", false, palette, { state.setInPointToCurrent(); onChanged() })
                 GlassChip("SET OUT", false, palette, { state.setOutPointToCurrent(); onChanged() })
                 GlassChip("FULL", false, palette, { state.clearPlaybackRange(); onChanged() })
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
                 GlassChip("LOOP", state.scene.loop, palette, { state.toggleLoop(); onChanged() })
                 GlassChip("PING-PONG", state.pingPong, palette, { state.togglePingPong(); onChanged() })
             }
