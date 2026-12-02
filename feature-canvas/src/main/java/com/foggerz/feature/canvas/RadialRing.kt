@@ -247,9 +247,9 @@ fun RadialRing(
             val isCurrent = slot.index == current
             val hasCel = celFrames.contains(slot.index)
             val radius = when {
-                isCurrent -> 15.dp.toPx()
-                slot.ring == focusRing -> 11.dp.toPx()
-                else -> 8.5.dp.toPx()
+                isCurrent -> 19.dp.toPx()
+                slot.ring == focusRing -> 15.dp.toPx()
+                else -> 12.dp.toPx()
             }
             val fill = when {
                 isCurrent -> palette.accent
@@ -298,7 +298,7 @@ fun RadialRing(
             val label = if (dragSpan >= 1 && slot.index == dragSource) "×$dragSpan" else (slot.index + 1).toString()
             val style = TextStyle(
                 color = if (isCurrent) androidx.compose.ui.graphics.Color.White else if (hasCel) palette.deepBg else palette.blush,
-                fontSize = if (slot.ring == focusRing) 10.sp else 8.sp,
+                fontSize = if (isCurrent) 13.sp else if (slot.ring == focusRing) 12.sp else 10.sp,
             )
             val layout = textMeasurer.measure(label, style)
             drawText(
