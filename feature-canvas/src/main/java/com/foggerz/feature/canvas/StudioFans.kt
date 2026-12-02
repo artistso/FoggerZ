@@ -37,7 +37,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foggerz.core.model.OnionSkinStudio
+import com.foggerz.core.model.PhraseSegment
 import com.foggerz.core.model.RadialMorph
+import com.foggerz.core.model.RadialPhrases
 import com.foggerz.core.model.RadialPattern
 import com.foggerz.core.model.RadialPatterns
 import com.foggerz.core.model.RadialVariations
@@ -484,12 +486,13 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
     var morphAId by remember { mutableStateOf<String?>(null) }
     var morphBId by remember { mutableStateOf<String?>(null) }
     var mix by remember { mutableStateOf(50) }
+    var phraseSegments by remember { mutableStateOf<List<PhraseSegment>>(emptyList()) }
     val recipes = state.timingRecipes
     val selected = recipes.firstOrNull { it.id == selectedRecipeId } ?: recipes.firstOrNull()
     val morphA = recipes.firstOrNull { it.id == morphAId } ?: selected
     val morphB = recipes.firstOrNull { it.id == morphBId } ?: recipes.getOrNull(1) ?: selected
     GlassCard(palette, Modifier.size(width = 264.dp, height = 566.dp)) {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("FPS", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 GlassChip("−", false, palette, { state.setFps(state.project.canvas.fps - 1); onChanged() })
@@ -545,6 +548,63 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                 })
             }
             GlassSliderRow("MIX %", mix.toFloat(), 0f..100f, palette, { mix = it.toInt() })
+            Text("PHRASES", color = palette.rose, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            if (phraseSegments.isEmpty()) {
+                Text(
+                    "Chain recipes into one rhythm.",
+                    color = palette.blush.copy(alpha = 0.75f),
+                    fontSize = 9.sp,
+                )
+            }
+            phraseSegments.forEachIndexed { index, segment ->
+                val segRecipe = recipes.firstOrNull { it.id == segment.recipeId }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    GlassChip(segRecipe?.name ?: "—", false, palette, {
+                        val idx = recipes.indexOf(segRecipe)
+                        val next = recipes.getOrNull((idx + 1) % recipes.size.coerceAtLeast(1))
+                        if (next != null) {
+                            phraseSegments = phraseSegments.toMutableList().also {
+                                it[index] = PhraseSegment(next.id, segment.repeat)
+                            }
+                        }
+                    })
+                    GlassChip("×${segment.repeat}", false, palette, {
+                        val nextRepeat =
+                            if (segment.repeat >= RadialPhrases.MAX_REPEAT) 1 else segment.repeat + 1
+                        phraseSegments = phraseSegments.toMutableList().also {
+                            it[index] = PhraseSegment(segment.recipeId, nextRepeat)
+                        }
+                    })
+                    GlassChip("✕", false, palette, {
+                        phraseSegments = phraseSegments.toMutableList().also { it.removeAt(index) }
+                    })
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                if (phraseSegments.size < RadialPhrases.MAX_SEGMENTS) {
+                    GlassChip("+ SEGMENT", false, palette, {
+                        val base = selected ?: recipes.firstOrNull()
+                        if (base != null) phraseSegments = phraseSegments + PhraseSegment(base.id, 1)
+                    })
+                }
+                if (phraseSegments.isNotEmpty()) {
+                    GlassChip("COMPILE", false, palette, { state.buildPhrase(phraseSegments); onChanged() })
+                }
+            }
+            if (phraseSegments.isNotEmpty()) {
+                Text(
+                    RadialPhrases.phraseName(phraseSegments, recipes),
+                    color = palette.blush.copy(alpha = 0.8f),
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             Text("WORKSPACE (current frame)", color = palette.rose, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GlassChip("H−", false, palette, { state.adjustCurrentHold(-1); onChanged() })
