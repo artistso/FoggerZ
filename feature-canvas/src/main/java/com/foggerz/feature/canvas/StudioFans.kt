@@ -271,7 +271,7 @@ fun LightSphereControl(state: StudioState, palette: GlassPalette) {
 @Composable
 fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
     val skin = state.onionSkin
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 516.dp)) {
+    GlassCard(palette, Modifier.size(width = 264.dp, height = 556.dp)) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ONION SKIN", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -318,9 +318,11 @@ fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
                 onChanged()
             }, format = { "${(it * 100).roundToInt()}%" })
             // THE LIGHT SPHERE (Steven's prior work): drag the sun; the sphere
-            // shows the light. Composition bake is the next step (see LIGHT-SPHERE.md).
+            // shows the light. BAKE lays the relit composite of the current
+            // frame on a new layer (see LIGHT-SPHERE.md).
             Text("LIGHT SPHERE", color = palette.blush, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
             LightSphereControl(state, palette)
+            GlassChip("BAKE", false, palette, { state.bakeLightSphere(); onChanged() })
         }
     }
 }
