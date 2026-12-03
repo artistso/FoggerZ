@@ -31,6 +31,8 @@ import com.foggerz.core.model.TimingPhrase
 import com.foggerz.core.model.TimingRecipe
 import com.foggerz.core.model.RadialPatterns
 import com.foggerz.core.model.TimelineOps
+import com.foggerz.engine.gl.LightPosition
+import com.foggerz.engine.gl.LightSphere
 import com.foggerz.engine.gl.PaintEngine
 import java.util.concurrent.atomic.AtomicLong
 
@@ -365,8 +367,10 @@ class StudioState : ViewModel() {
 
     /**
      * Returns the surface id for the active cel at the current frame, minting a new id
-     * (and recording the cel in the model) if none exists yet. The GPU surface itself is
-     * created lazily on the GL thread on first draw.
+     * (and recording the cel in the model) if none exists yet. The pixel store is
+     * created lazily by the engine on first draw. Callers must only invoke this when
+     * a stroke, shape, or fill is actually committing — never for sampling or
+     * navigation touches (audit W2).
      */
     fun ensureActiveCel(): Long {
         val layer = activeLayer
@@ -518,6 +522,35 @@ class StudioState : ViewModel() {
         val layer = Layer(name = name)
         updateScene { it.copy(layers = it.layers + layer) }
         activeLayerId = layer.id
+    }
+
+    /**
+     * THE LIGHT SPHERE bake (Steven's prior work — see LIGHT-SPHERE.md):
+     * flattens the current frame, relights the composite with the sphere's
+     * light, and lays the result on a NEW layer as a cel at the current
+     * frame. Non-destructive: the source layers stay untouched.
+     */
+    fun bakeLightSphere() {
+        val eng = engine
+        if (eng == null) {
+            statusMessage = "Canvas not ready yet"
+            return
+        }
+        val shaded = eng.renderFrameToArgb(buildExportDrawList(currentFrame))
+        LightSphere.shadeComposite(
+            shaded, project.canvas.widthPx, project.canvas.heightPx,
+            LightPosition(azimuthDeg = lightAzimuth, elevationDeg = lightElevation),
+        )
+        val sid = surfaceIds.getAndIncrement()
+        eng.installSurface(sid, shaded)
+        val layer = Layer(
+            name = "Light Sphere",
+            cels = mapOf(currentFrame to Cel(surfaceId = sid)),
+        )
+        updateScene { it.copy(layers = it.layers + layer) }
+        activeLayerId = layer.id
+        logEvent("light sphere bake: frame ${currentFrame + 1} -> new layer")
+        statusMessage = "Light Sphere baked onto a new layer (frame ${currentFrame + 1})"
     }
 
     // --- Layer management ----------------------------------------------------
