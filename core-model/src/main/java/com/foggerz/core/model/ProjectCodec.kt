@@ -24,6 +24,13 @@ object ProjectCodec {
     /** Bumped when the on-disk schema changes; [fromJson] can branch on it. */
     const val FORMAT_VERSION = 1
 
+    // Sanity bounds for untrusted project files (a corrupt or hostile
+    // .foggerz must fail cleanly, never crash or exhaust memory).
+    const val MAX_SCENES = 64
+    const val MAX_LAYERS_PER_SCENE = 256
+    const val MAX_FRAMES = 100_000
+    const val MAX_CANVAS_DIM = 8192
+
     fun toJsonString(project: Project, pretty: Boolean = true): String =
         encode(project).toJsonString(pretty)
 
@@ -100,7 +107,19 @@ object ProjectCodec {
         require(version <= FORMAT_VERSION) {
             "Project was saved by a newer version (v$version > v$FORMAT_VERSION)"
         }
+        // Format check (when the field is present): refuse foreign JSON
+        // that merely happens to have the right keys.
+        root.optional("format")?.let { format ->
+            require(format.asString() == "foggerz-project") {
+                "Not a foggerz project (format='${format.asString()}')"
+            }
+        }
         val scenes = root["scenes"].asArr().items.map { decodeScene(it) }
+        // The studio dereferences the active scene and its first layer
+        // unconditionally; a file with no scenes (or a scene with no
+        // layers) would crash on open. Reject it here, cleanly.
+        require(scenes.isNotEmpty()) { "Project has no scenes" }
+        require(scenes.size <= MAX_SCENES) { "Project has too many scenes (${scenes.size} > $MAX_SCENES)" }
         return Project(
             id = root["id"].asString(),
             name = root["name"].asString(),
@@ -116,41 +135,65 @@ object ProjectCodec {
         )
     }
 
-    private fun decodeCanvas(v: JsonValue): CanvasSpec = CanvasSpec(
-        widthPx = v["width"].asInt(),
-        heightPx = v["height"].asInt(),
-        fps = v["fps"].asInt(),
-        pixelAspect = v.optional("pixelAspect")?.asFloat() ?: 1f,
-        backgroundColor = v.optional("background")?.let { decodeColor(it) } ?: RgbaColor.WHITE,
-    )
+    private fun decodeCanvas(v: JsonValue): CanvasSpec {
+        val width = v["width"].asInt()
+        val height = v["height"].asInt()
+        val fps = v["fps"].asInt()
+        // The paint engine allocates width*height pixel arrays; untrusted
+        // dimensions are an allocation bomb. Bound them.
+        require(width in 1..MAX_CANVAS_DIM) { "Canvas width out of range: $width" }
+        require(height in 1..MAX_CANVAS_DIM) { "Canvas height out of range: $height" }
+        require(fps in 1..240) { "Canvas fps out of range: $fps" }
+        return CanvasSpec(
+            widthPx = width,
+            heightPx = height,
+            fps = fps,
+            pixelAspect = v.optional("pixelAspect")?.asFloat() ?: 1f,
+            backgroundColor = v.optional("background")?.let { decodeColor(it) } ?: RgbaColor.WHITE,
+        )
+    }
 
     private fun decodeColor(v: JsonValue): RgbaColor {
         val a = v.asArr().items
+        require(a.size >= 3) { "Color needs at least r, g, b components (got ${a.size})" }
         return RgbaColor(a[0].asFloat(), a[1].asFloat(), a[2].asFloat(), if (a.size > 3) a[3].asFloat() else 1f)
     }
 
     private fun decodeScene(v: JsonValue): Scene {
         val frameCount = v["frameCount"].asInt()
-        val start = v.optional("playbackStart")?.asInt() ?: 0
-        val end = v.optional("playbackEnd")?.asInt() ?: (frameCount - 1)
+        require(frameCount in 1..MAX_FRAMES) { "Scene frameCount out of range: $frameCount" }
+        val layers = v["layers"].asArr().items
+        require(layers.isNotEmpty()) { "Scene '${v["name"].asString()}' has no layers" }
+        require(layers.size <= MAX_LAYERS_PER_SCENE) {
+            "Scene has too many layers (${layers.size} > $MAX_LAYERS_PER_SCENE)"
+        }
+        // Clamp the playback range into the scene instead of trusting it.
+        val start = (v.optional("playbackStart")?.asInt() ?: 0).coerceIn(0, frameCount - 1)
+        val end = (v.optional("playbackEnd")?.asInt() ?: (frameCount - 1)).coerceIn(start, frameCount - 1)
         return Scene(
             id = v["id"].asString(),
             name = v["name"].asString(),
             frameCount = frameCount,
-            layers = v["layers"].asArr().items.map { decodeLayer(it) },
+            layers = layers.map { decodeLayer(it, frameCount) },
             playbackRange = start..end,
             loop = v.optional("loop")?.asBool() ?: true,
         )
     }
 
-    private fun decodeLayer(v: JsonValue): Layer = Layer(
+    private fun decodeLayer(v: JsonValue, frameCount: Int): Layer = Layer(
         id = v["id"].asString(),
         name = v["name"].asString(),
         opacity = v.optional("opacity")?.asFloat() ?: 1f,
         visible = v.optional("visible")?.asBool() ?: true,
         locked = v.optional("locked")?.asBool() ?: false,
         blendMode = runCatching { BlendMode.valueOf(v["blendMode"].asString()) }.getOrDefault(BlendMode.NORMAL),
-        cels = v["cels"].asArr().items.associate { decodeCel(it) },
+        cels = v["cels"].asArr().items.associate { entry ->
+            val (frame, cel) = decodeCel(entry)
+            require(frame in 0 until frameCount) {
+                "Cel frame $frame is outside the scene (0..${frameCount - 1})"
+            }
+            frame to cel
+        },
     )
 
     private fun decodeCel(v: JsonValue): Pair<Int, Cel> {
