@@ -287,6 +287,15 @@ class CpuPaintEngine(
         bump(dstId)
     }
 
+    /** Installs a full-canvas pixel array under a new surface id (Light Sphere bake). */
+    fun installSurface(surfaceId: Long, argb: IntArray) {
+        require(argb.size == canvasWidth * canvasHeight) {
+            "pixel array size ${argb.size} != canvas $canvasWidth x $canvasHeight"
+        }
+        cels[surfaceId] = argb.copyOf()
+        bump(surfaceId)
+    }
+
     /** Discards all cels and history — call before loading a project. */
     fun resetForLoad() {
         activeStroke = null
