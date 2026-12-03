@@ -25,6 +25,25 @@ object ProjectPackage {
     const val CELS_DIR = "cels/"
     const val EXTENSION = "foggerz"
 
+    // Read bounds for untrusted packages: a zip entry's declared size is
+    // not trustworthy, so reads are capped as they stream in.
+    const val MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
+    const val MAX_CEL_BYTES = 64 * 1024 * 1024
+    const val MAX_ENTRIES = 4096
+
+    /** Reads the current zip entry fully, failing if it exceeds [limit]. */
+    private fun ZipInputStream.readEntryBounded(limit: Int, what: String): ByteArray {
+        val buffer = ByteArray(64 * 1024)
+        val out = java.io.ByteArrayOutputStream()
+        while (true) {
+            val n = read(buffer)
+            if (n < 0) break
+            out.write(buffer, 0, n)
+            require(out.size() <= limit) { "$what exceeds the $limit-byte limit" }
+        }
+        return out.toByteArray()
+    }
+
     /** Bridges cel surface ids to/from encoded image bytes (PNG). */
     interface CelImageIO {
         /** Returns PNG bytes for the cel [surfaceId], or null to skip writing it. */
@@ -74,16 +93,21 @@ object ProjectPackage {
         val pendingCels = LinkedHashMap<Long, ByteArray>()
 
         val zip = ZipInputStream(input)
+        var entryCount = 0
         while (true) {
             val entry = zip.nextEntry ?: break
+            entryCount++
+            require(entryCount <= MAX_ENTRIES) { "Package has too many entries (> $MAX_ENTRIES)" }
             val name = entry.name
             when {
                 name == DOCUMENT_ENTRY -> {
-                    document = ProjectCodec.fromJsonString(zip.readBytes().toString(Charsets.UTF_8))
+                    document = ProjectCodec.fromJsonString(
+                        zip.readEntryBounded(MAX_DOCUMENT_BYTES, DOCUMENT_ENTRY).toString(Charsets.UTF_8)
+                    )
                 }
                 name.startsWith(CELS_DIR) && name.endsWith(".png") -> {
                     val id = name.removePrefix(CELS_DIR).removeSuffix(".png").toLongOrNull()
-                    if (id != null) pendingCels[id] = zip.readBytes()
+                    if (id != null) pendingCels[id] = zip.readEntryBounded(MAX_CEL_BYTES, name)
                 }
             }
             zip.closeEntry()
@@ -104,7 +128,9 @@ object ProjectPackage {
         while (true) {
             val entry = zip.nextEntry ?: break
             if (entry.name == DOCUMENT_ENTRY) {
-                return ProjectCodec.fromJsonString(zip.readBytes().toString(Charsets.UTF_8))
+                return ProjectCodec.fromJsonString(
+                    zip.readEntryBounded(MAX_DOCUMENT_BYTES, DOCUMENT_ENTRY).toString(Charsets.UTF_8)
+                )
             }
             zip.closeEntry()
         }
