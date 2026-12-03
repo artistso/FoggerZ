@@ -108,11 +108,13 @@ class ProjectCodecTest {
         ProjectCodec.fromJsonString(future)
     }
 
-    @Test
-    fun decode_emptyScenesYieldsNullActiveScene() {
+    @Test(expected = IllegalArgumentException::class)
+    fun decode_emptyScenesRejected() {
+        // W8 hardening (2026-12-03): an empty-scenes document used to decode
+        // and then crash the studio on open (activeScene!!). It is now
+        // rejected at decode time.
         val doc = """{"version":1,"id":"p","name":"x",
             "canvas":{"width":1,"height":1,"fps":1},"scenes":[]}"""
-        val p = ProjectCodec.fromJsonString(doc)
-        assertNull(p.activeScene)
+        ProjectCodec.fromJsonString(doc)
     }
 }
