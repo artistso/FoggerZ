@@ -1,13 +1,16 @@
 package com.foggerz.feature.canvas
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -352,5 +357,80 @@ fun GlassSliderRow(
             modifier = Modifier.weight(1f),
         )
         Text(format(value), color = palette.rose, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+/**
+ * Drag handle for a floating panel: a slim strip with a centre pill.
+ * Dragging it moves the whole panel — the caller applies the offset and
+ * persists it. (Movable UI, Steven 2026-12-03.)
+ */
+@Composable
+fun PanelGrip(
+    palette: GlassPalette,
+    onDrag: (IntOffset) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragEnd,
+                ) { change, dragAmount ->
+                    change.consume()
+                    onDrag(IntOffset(dragAmount.x.roundToInt(), dragAmount.y.roundToInt()))
+                }
+            },
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(48.dp, 6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(palette.accent.copy(alpha = 0.55f)),
+        )
+    }
+}
+
+/**
+ * Drag grip for an orb rail: a small dotted puck that sits above the orb
+ * column. Dragging it slides the whole rail vertically; the fans and the
+ * stage hit zones follow because they all read the same rail offset.
+ */
+@Composable
+fun RailGrip(
+    palette: GlassPalette,
+    modifier: Modifier = Modifier,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
+    Box(
+        modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(palette.deepBg.copy(alpha = 0.85f))
+            .border(1.5.dp, palette.accent.copy(alpha = 0.8f), CircleShape)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragEnd,
+                ) { change, dragAmount ->
+                    change.consume()
+                    onDrag(dragAmount.y)
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = 1.6.dp.toPx()
+            val gap = 5.dp.toPx()
+            for (dy in listOf(-gap, 0f, gap)) {
+                drawCircle(palette.rose, r, Offset(cx, cy + dy))
+            }
+        }
     }
 }
