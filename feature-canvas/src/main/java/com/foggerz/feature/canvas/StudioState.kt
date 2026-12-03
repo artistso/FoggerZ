@@ -25,6 +25,9 @@ import com.foggerz.core.model.PhraseSegment
 import com.foggerz.core.model.RadialPattern
 import com.foggerz.core.model.RadialPhrases
 import com.foggerz.core.model.RadialRecipes
+import com.foggerz.core.model.RadialScore
+import com.foggerz.core.model.ScoreSection
+import com.foggerz.core.model.TimingPhrase
 import com.foggerz.core.model.TimingRecipe
 import com.foggerz.core.model.RadialPatterns
 import com.foggerz.core.model.TimelineOps
@@ -126,6 +129,54 @@ class StudioState : ViewModel() {
         applyHoldPattern(stored.toPattern())
         logEvent("phrase compiled: ${stored.name}")
         statusMessage = "Phrase: ${stored.name}"
+    }
+
+    /** The recipe library seen as phrases, for score compilation: a compiled
+     *  phrase is a recipe here, and any recipe can be a score section. */
+    private fun libraryAsPhrases(): List<TimingPhrase> = timingRecipes.map { recipe ->
+        TimingPhrase(
+            id = recipe.id,
+            label = recipe.name,
+            segments = emptyList(),
+            values = recipe.values,
+            signature = RadialRecipes.valuesSignature(recipe.values),
+            rawLength = recipe.values.size,
+            truncated = false,
+        )
+    }
+
+    /** Display name for a score built from [sections] (panel preview). */
+    fun scoreLabel(sections: List<ScoreSection>): String =
+        RadialScore.scoreName(sections, libraryAsPhrases())
+
+    /**
+     * Compiles a score — sections chaining library entries
+     * (radial-timing-score.js) — stores the result as a recipe, and
+     * applies it to the active layer. A score with missing sections is
+     * refused, never applied silently.
+     */
+    fun buildScore(sections: List<ScoreSection>) {
+        val score = RadialScore.createScore(sections, libraryAsPhrases())
+        if (score == null) {
+            statusMessage = "Add a section first"
+            return
+        }
+        if (!score.valid) {
+            statusMessage = "Score has ${score.missingArrangements.size} missing section(s) — not applied"
+            return
+        }
+        val candidate = TimingRecipe(
+            id = RadialRecipes.cleanId(score.id),
+            name = score.label,
+            values = score.values,
+        )
+        val cleaned = RadialRecipes.sanitizeLibrary(timingRecipes + candidate, System.currentTimeMillis())
+        timingRecipes.clear()
+        timingRecipes.addAll(cleaned)
+        val stored = cleaned.firstOrNull { it.name == candidate.name } ?: cleaned.last()
+        applyHoldPattern(stored.toPattern())
+        logEvent("score compiled: ${stored.name}")
+        statusMessage = "Score: ${stored.name}"
     }
 
     /** Replaces the recipe library (persistence restore), sanitized. */
@@ -415,6 +466,7 @@ class StudioState : ViewModel() {
         pingPong = !pingPong
         playbackDirection = 1
         logEvent(if (pingPong) "playback: ping-pong on" else "playback: ping-pong off")
+        statusMessage = if (pingPong) "Ping-pong on — playback bounces at the range ends" else "Ping-pong off"
     }
 
     fun togglePlay() { isPlaying = !isPlaying }
