@@ -562,7 +562,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         if (timingOpen) { val p = shifted(timingOff); if (p.x > w - 280.dp.toPx() && p.y < 616.dp.toPx()) return true }
                         if (layersOpen) { val p = shifted(layersOff); if (p.x > w - 280.dp.toPx() && p.y > h - 348.dp.toPx()) return true }
                         if (brushLabOpen) { val p = shifted(brushOff); if (p.x < 280.dp.toPx() && p.y < 536.dp.toPx()) return true }
-                        if (expandedOrb == "FX") { val p = shifted(fxOff); if (p.x > w - 320.dp.toPx() && p.y < 560.dp.toPx()) return true }
+                        if (expandedOrb == "FX") { val p = shifted(fxOff); if (p.x > w - 320.dp.toPx() && p.y < 600.dp.toPx()) return true }
                         if (expandedOrb == "COLOR" && colorCustomOpen) { val p = shifted(colorOff); if (p.x > w - 320.dp.toPx() && p.y < 436.dp.toPx()) return true }
                         if (statementOpen) { val p = shifted(stmtOff); if (p.y < 424.dp.toPx() &&
                             p.x > w / 2 - 220.dp.toPx() && p.x < w / 2 + 220.dp.toPx()) return true }
