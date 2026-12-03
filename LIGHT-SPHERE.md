@@ -54,14 +54,15 @@ exactly Steven's original design.
 - ✅ `ColorScience` value sets + Lighting Architecture constants (board).
 - ✅ `LightSphere.shadeComposite` pass + tests.
 - ✅ FX-panel Light Sphere control (live sphere preview, sun drag).
-- ⏭ Next: the **bake action** — run the pass over the flattened frame and
-  land it as a new layer ("lit pass"), plus an export-time lighting option.
-  Deliberately not built yet: Steven is exploring the design space first
-  (Monte Carlo direction, 2026-11-30) and the bake's exact form — new layer
-  vs. per-frame batch — is his call.
-- The control's shading currently previews on the sphere only; it does not
-  yet alter canvas pixels. That is stated here so no one mistakes the
-  prototype for the finished feature.
+- ✅ **Bake action** (2026-12-03): the FX panel's BAKE chip runs the pass
+  over the flattened current frame and lands it as a new layer named
+  "Light Sphere" with a cel at the current frame
+  (`StudioState.bakeLightSphere`). Non-destructive — source layers are
+  untouched. Form chosen: new layer for the current frame (the reversible
+  default); a per-frame batch bake and an export-time lighting option
+  remain open extensions.
+- The sphere control still previews the light position; BAKE is the step
+  that alters canvas pixels.
 
 ## Related board material
 
