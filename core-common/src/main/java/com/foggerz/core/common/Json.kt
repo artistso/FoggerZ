@@ -117,20 +117,27 @@ class JsonParseException(message: String) : RuntimeException(message)
 private class JsonParser(private val s: String) {
     private var i = 0
 
+    private companion object {
+        const val MAX_DEPTH = 200
+    }
+
     fun parseDocument(): JsonValue {
         skipWs()
-        val v = parseValue()
+        val v = parseValue(0)
         skipWs()
         if (i != s.length) fail("Trailing characters after JSON value")
         return v
     }
 
-    private fun parseValue(): JsonValue {
+    private fun parseValue(depth: Int): JsonValue {
+        // Depth cap: untrusted input (project files) must not be able to
+        // blow the stack with deeply nested arrays/objects.
+        if (depth > MAX_DEPTH) fail("JSON nesting too deep (> $MAX_DEPTH)")
         skipWs()
         if (i >= s.length) fail("Unexpected end of input")
         return when (s[i]) {
-            '{' -> parseObject()
-            '[' -> parseArray()
+            '{' -> parseObject(depth)
+            '[' -> parseArray(depth)
             '"' -> JsonValue.Str(parseString())
             't', 'f' -> parseBool()
             'n' -> parseNull()
@@ -138,7 +145,7 @@ private class JsonParser(private val s: String) {
         }
     }
 
-    private fun parseObject(): JsonValue.Obj {
+    private fun parseObject(depth: Int): JsonValue.Obj {
         expect('{')
         val map = LinkedHashMap<String, JsonValue>()
         skipWs()
@@ -147,7 +154,7 @@ private class JsonParser(private val s: String) {
             skipWs()
             val key = parseString()
             skipWs(); expect(':')
-            val value = parseValue()
+            val value = parseValue(depth + 1)
             map[key] = value
             skipWs()
             when (peek()) {
@@ -159,13 +166,13 @@ private class JsonParser(private val s: String) {
         return JsonValue.Obj(map)
     }
 
-    private fun parseArray(): JsonValue.Arr {
+    private fun parseArray(depth: Int): JsonValue.Arr {
         expect('[')
         val list = ArrayList<JsonValue>()
         skipWs()
         if (peek() == ']') { i++; return JsonValue.Arr(list) }
         while (true) {
-            list.add(parseValue())
+            list.add(parseValue(depth + 1))
             skipWs()
             when (peek()) {
                 ',' -> { i++; continue }
