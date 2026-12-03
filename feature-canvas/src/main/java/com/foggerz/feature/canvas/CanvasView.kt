@@ -445,8 +445,10 @@ class CanvasView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val cfg = strokeConfig()
-
+        // NOTE: strokeConfig() is resolved lazily, only in the branches
+        // that actually paint (draw / shape commit / fill). Resolving it
+        // for every touch minted a phantom cel on eyedropper taps, pinch
+        // navigation, and cancelled shape drags (audit W2).
         fun sample(idx: Int, hist: Int = -1): InputSample {
             val x: Float; val y: Float; val p: Float
             if (hist >= 0) {
@@ -488,6 +490,7 @@ class CanvasView(
                     }
                     else -> {
                         mode = Mode.DRAW
+                        val cfg = strokeConfig()
                         engine.beginStroke(cfg.targetSurfaceId, cfg.brush, cfg.color, sample(0))
                         invalidate()
                     }
@@ -532,7 +535,7 @@ class CanvasView(
                 if (mode == Mode.NAVIGATE && event.actionMasked == MotionEvent.ACTION_UP) endNavigation()
                 if (mode == Mode.DRAW) engine.endStroke()
                 if (mode == Mode.SHAPE && event.actionMasked == MotionEvent.ACTION_UP) {
-                    commitShape(event, cfg)
+                    commitShape(event)
                 }
                 shapeStart = null
                 mode = Mode.IDLE
@@ -546,11 +549,14 @@ class CanvasView(
     }
 
     /** Generates the shape's stroke through the normal stroke chain on release. */
-    private fun commitShape(event: MotionEvent, cfg: StrokeConfig) {
+    private fun commitShape(event: MotionEvent) {
         val start = shapeStart ?: return
         val end = toCanvas(event.getX(0), event.getY(0))
         val pts = shapePath(shapeMode, start, end)
         if (pts.size < 2) return
+        // Resolve the target only once the shape is known to commit, so a
+        // cancelled or degenerate drag never mints a cel (audit W2).
+        val cfg = strokeConfig()
         val raw = event.getPressure(0).coerceIn(0f, 1f)
         val pressure = if (raw <= 0f) 0.5f else raw
         engine.beginStroke(
