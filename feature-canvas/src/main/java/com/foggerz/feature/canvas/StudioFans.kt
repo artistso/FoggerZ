@@ -40,6 +40,8 @@ import com.foggerz.core.model.OnionSkinStudio
 import com.foggerz.core.model.PhraseSegment
 import com.foggerz.core.model.RadialMorph
 import com.foggerz.core.model.RadialPhrases
+import com.foggerz.core.model.RadialScore
+import com.foggerz.core.model.ScoreSection
 import com.foggerz.core.model.RadialPattern
 import com.foggerz.core.model.RadialPatterns
 import com.foggerz.core.model.RadialVariations
@@ -487,6 +489,7 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
     var morphBId by remember { mutableStateOf<String?>(null) }
     var mix by remember { mutableStateOf(50) }
     var phraseSegments by remember { mutableStateOf<List<PhraseSegment>>(emptyList()) }
+    var scoreSections by remember { mutableStateOf<List<ScoreSection>>(emptyList()) }
     val recipes = state.timingRecipes
     val selected = recipes.firstOrNull { it.id == selectedRecipeId } ?: recipes.firstOrNull()
     val morphA = recipes.firstOrNull { it.id == morphAId } ?: selected
@@ -503,6 +506,13 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                     modifier = Modifier.padding(horizontal = 10.dp),
                 )
                 GlassChip("+", false, palette, { state.setFps(state.project.canvas.fps + 1); onChanged() })
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                GlassChip("LOOP", state.scene.loop, palette, { state.toggleLoop(); onChanged() })
+                GlassChip("PING-PONG", state.pingPong, palette, { state.togglePingPong(); onChanged() })
             }
             Text("RECIPES (tap = select + apply)", color = palette.rose, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
             FlowChips(recipes.map { it.name }, selected?.name, palette) { name ->
@@ -605,6 +615,63 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            Text("SCORE", color = palette.rose, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            if (scoreSections.isEmpty()) {
+                Text(
+                    "Chain phrases into a score.",
+                    color = palette.blush.copy(alpha = 0.75f),
+                    fontSize = 9.sp,
+                )
+            }
+            scoreSections.forEachIndexed { index, section ->
+                val secRecipe = recipes.firstOrNull { it.id == section.arrangementId }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    GlassChip(secRecipe?.name ?: "—", false, palette, {
+                        val idx = recipes.indexOf(secRecipe)
+                        val next = recipes.getOrNull((idx + 1) % recipes.size.coerceAtLeast(1))
+                        if (next != null) {
+                            scoreSections = scoreSections.toMutableList().also {
+                                it[index] = ScoreSection(next.id, section.repeat)
+                            }
+                        }
+                    })
+                    GlassChip("×${section.repeat}", false, palette, {
+                        val nextRepeat =
+                            if (section.repeat >= RadialScore.MAX_REPEAT) 1 else section.repeat + 1
+                        scoreSections = scoreSections.toMutableList().also {
+                            it[index] = ScoreSection(section.arrangementId, nextRepeat)
+                        }
+                    })
+                    GlassChip("✕", false, palette, {
+                        scoreSections = scoreSections.toMutableList().also { it.removeAt(index) }
+                    })
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                if (scoreSections.size < RadialScore.MAX_SECTIONS) {
+                    GlassChip("+ SECTION", false, palette, {
+                        val base = selected ?: recipes.firstOrNull()
+                        if (base != null) scoreSections = scoreSections + ScoreSection(base.id, 1)
+                    })
+                }
+                if (scoreSections.isNotEmpty()) {
+                    GlassChip("COMPILE", false, palette, { state.buildScore(scoreSections); onChanged() })
+                }
+            }
+            if (scoreSections.isNotEmpty()) {
+                Text(
+                    state.scoreLabel(scoreSections),
+                    color = palette.blush.copy(alpha = 0.8f),
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             Text("WORKSPACE (current frame)", color = palette.rose, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 GlassChip("H−", false, palette, { state.adjustCurrentHold(-1); onChanged() })
@@ -617,13 +684,6 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
                 GlassChip("SET IN", false, palette, { state.setInPointToCurrent(); onChanged() })
                 GlassChip("SET OUT", false, palette, { state.setOutPointToCurrent(); onChanged() })
                 GlassChip("FULL", false, palette, { state.clearPlaybackRange(); onChanged() })
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(top = 6.dp),
-            ) {
-                GlassChip("LOOP", state.scene.loop, palette, { state.toggleLoop(); onChanged() })
-                GlassChip("PING-PONG", state.pingPong, palette, { state.togglePingPong(); onChanged() })
             }
         }
     }
@@ -815,7 +875,7 @@ fun DeckStatus(state: StudioState, palette: GlassPalette) {
             DeckCell("BRUSH", state.brush.name, palette)
             DeckCell("FRAME", "${state.currentFrame + 1} / ${state.scene.frameCount}", palette)
             DeckCell("LAYERS", "${state.scene.layers.size}", palette)
-            DeckCell("TIMING", "${state.project.canvas.fps} fps", palette)
+            DeckCell("TIMING", "${state.project.canvas.fps} fps" + if (state.pingPong) " · PING-PONG" else "", palette)
         }
     }
 }
