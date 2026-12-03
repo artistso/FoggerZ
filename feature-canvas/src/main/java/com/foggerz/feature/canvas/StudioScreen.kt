@@ -87,7 +87,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -329,6 +333,31 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var statementOpen by remember { mutableStateOf(false) }
     var colorCustomOpen by remember { mutableStateOf(false) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    // Movable UI (Steven, 2026-12-03): floating panels drag by a grip
+    // strip (offsets in px, persisted); the orb rails slide vertically
+    // via a grip puck (offsets in dp, persisted). The stage hit handler
+    // reads all of these live, so fans and hit zones follow the controls.
+    var timingOff by remember { mutableStateOf(IntOffset.Zero) }
+    var layersOff by remember { mutableStateOf(IntOffset.Zero) }
+    var brushOff by remember { mutableStateOf(IntOffset.Zero) }
+    var fxOff by remember { mutableStateOf(IntOffset.Zero) }
+    var colorOff by remember { mutableStateOf(IntOffset.Zero) }
+    var stmtOff by remember { mutableStateOf(IntOffset.Zero) }
+    var leftRailDy by remember { mutableStateOf(0.dp) }
+    var rightRailDy by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    fun clampRail(dy: Dp): Dp {
+        val maxDy = maxOf(40.dp, with(density) { (stageSize.height / 2).toDp() } - 170.dp)
+        return dy.coerceIn(-maxDy, maxDy)
+    }
+    fun savePanelOff(key: String, off: IntOffset) {
+        context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
+            .edit().putString(key, "${off.x},${off.y}").apply()
+    }
+    fun saveRail(key: String, dy: Dp) {
+        context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
+            .edit().putFloat(key, dy.value).apply()
+    }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
 
@@ -358,6 +387,22 @@ fun StudioScreen(state: StudioState = viewModel()) {
         prefs.getString("timing_recipes", null)?.let { stored ->
             state.replaceRecipes(RadialRecipes.decodeLibrary(stored, System.currentTimeMillis()))
         }
+        // Restore movable-UI positions (panel offsets + rail slides).
+        fun readOff(key: String): IntOffset {
+            val parts = prefs.getString(key, null)?.split(",") ?: return IntOffset.Zero
+            return IntOffset(
+                parts.getOrNull(0)?.toIntOrNull() ?: 0,
+                parts.getOrNull(1)?.toIntOrNull() ?: 0,
+            )
+        }
+        timingOff = readOff("poff_timing")
+        layersOff = readOff("poff_layers")
+        brushOff = readOff("poff_brush")
+        fxOff = readOff("poff_fx")
+        colorOff = readOff("poff_color")
+        stmtOff = readOff("poff_stmt")
+        leftRailDy = prefs.getFloat("rail_left_dp", 0f).dp
+        rightRailDy = prefs.getFloat("rail_right_dp", 0f).dp
         // Restore the autosaved session, if one exists.
         if (autosaveFile.exists()) {
             var view: CanvasView? = null
@@ -411,6 +456,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
             PuckChip("BRUSH LAB", brushLabOpen, palette, 1, { brushLabOpen = true })
             Spacer(Modifier.weight(1f))
             PuckChip(if (state.isPlaying) "PAUSE" else "PLAY", state.isPlaying, palette, 2, { state.togglePlay() })
+            PuckChip("PING-PONG", state.pingPong, palette, 1, { state.togglePingPong() })
             PuckChip("CENTER", false, palette, 3, { canvasView?.fitToScreen() })
             PuckChip("ALL RINGS", allRings, palette, 4, { allRings = !allRings })
             PuckChip("TIMING", timingOpen, palette, 0, { timingOpen = !timingOpen })
@@ -485,17 +531,23 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         val orbR = 42.dp.toPx()
                         val lx = 27.dp.toPx()
                         val rx = w - 27.dp.toPx()
+                        val lDy = leftRailDy.toPx()
+                        val rDy = rightRailDy.toPx()
                         val orbCentres = listOf(
-                            Offset(lx, h / 2 - 47.dp.toPx()), Offset(lx, h / 2 + 47.dp.toPx()),
-                            Offset(rx, h / 2 - 123.dp.toPx()), Offset(rx, h / 2 - 41.dp.toPx()),
-                            Offset(rx, h / 2 + 41.dp.toPx()), Offset(rx, h / 2 + 123.dp.toPx()),
+                            Offset(lx, h / 2 - 47.dp.toPx() + lDy), Offset(lx, h / 2 + 47.dp.toPx() + lDy),
+                            Offset(rx, h / 2 - 123.dp.toPx() + rDy), Offset(rx, h / 2 - 41.dp.toPx() + rDy),
+                            Offset(rx, h / 2 + 41.dp.toPx() + rDy), Offset(rx, h / 2 + 123.dp.toPx() + rDy),
                         )
                         if (orbCentres.any { (pos - it).getDistance() <= orbR }) return true
+                        // Rail grips (above each orb column) are drag zones.
+                        val gripR = 24.dp.toPx()
+                        if ((pos - Offset(lx, h / 2 - 180.dp.toPx() + lDy)).getDistance() <= gripR) return true
+                        if ((pos - Offset(rx, h / 2 - 180.dp.toPx() + rDy)).getDistance() <= gripR) return true
                         val fanSpec = when (expandedOrb) {
-                            "TOOLS" -> Triple(9, FanSide.LEFT, (-47).dp)
-                            "LINE" -> Triple(4, FanSide.LEFT, 47.dp)
-                            "ACTIONS" -> Triple(10, FanSide.RIGHT, 41.dp)
-                            "THEMES" -> Triple(3, FanSide.RIGHT, 123.dp)
+                            "TOOLS" -> Triple(9, FanSide.LEFT, (-47).dp + leftRailDy)
+                            "LINE" -> Triple(4, FanSide.LEFT, 47.dp + leftRailDy)
+                            "ACTIONS" -> Triple(10, FanSide.RIGHT, 41.dp + rightRailDy)
+                            "THEMES" -> Triple(3, FanSide.RIGHT, 123.dp + rightRailDy)
                             else -> null
                         }
                         if (fanSpec != null) {
@@ -505,13 +557,15 @@ fun StudioScreen(state: StudioState = viewModel()) {
                                     (pos - c).getDistance() <= spot.puck.toPx() / 2f + 8.dp.toPx()
                                 }) return true
                         }
-                        if (timingOpen && pos.x > w - 280.dp.toPx() && pos.y < 582.dp.toPx()) return true
-                        if (layersOpen && pos.x > w - 280.dp.toPx() && pos.y > h - 320.dp.toPx()) return true
-                        if (brushLabOpen && pos.x < 280.dp.toPx() && pos.y < 508.dp.toPx()) return true
-                        if (expandedOrb == "FX" && pos.x > w - 320.dp.toPx() && pos.y < 532.dp.toPx()) return true
-                        if (expandedOrb == "COLOR" && colorCustomOpen && pos.x > w - 320.dp.toPx() && pos.y < 408.dp.toPx()) return true
-                        if (statementOpen && pos.y < 396.dp.toPx() &&
-                            pos.x > w / 2 - 220.dp.toPx() && pos.x < w / 2 + 220.dp.toPx()) return true
+                        // Panel zones shift by each panel's drag offset.
+                        fun shifted(off: IntOffset) = Offset(pos.x - off.x, pos.y - off.y)
+                        if (timingOpen) { val p = shifted(timingOff); if (p.x > w - 280.dp.toPx() && p.y < 616.dp.toPx()) return true }
+                        if (layersOpen) { val p = shifted(layersOff); if (p.x > w - 280.dp.toPx() && p.y > h - 348.dp.toPx()) return true }
+                        if (brushLabOpen) { val p = shifted(brushOff); if (p.x < 280.dp.toPx() && p.y < 536.dp.toPx()) return true }
+                        if (expandedOrb == "FX") { val p = shifted(fxOff); if (p.x > w - 320.dp.toPx() && p.y < 560.dp.toPx()) return true }
+                        if (expandedOrb == "COLOR" && colorCustomOpen) { val p = shifted(colorOff); if (p.x > w - 320.dp.toPx() && p.y < 436.dp.toPx()) return true }
+                        if (statementOpen) { val p = shifted(stmtOff); if (p.y < 424.dp.toPx() &&
+                            p.x > w / 2 - 220.dp.toPx() && p.x < w / 2 + 220.dp.toPx()) return true }
                         return false
                     }
                     awaitPointerEventScope {
@@ -667,7 +721,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
                     // Left orbs: TOOLS (upper), LINE (lower).
                     Column(
-                        Modifier.align(Alignment.CenterStart),
+                        Modifier.align(Alignment.CenterStart).offset(y = leftRailDy),
                         verticalArrangement = Arrangement.spacedBy(26.dp),
                     ) {
                         OrbButton("TOOLS", expandedOrb == "TOOLS", palette, {
@@ -681,7 +735,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     }
                     // Right orbs: COLOR, FX, ACTIONS, THEMES.
                     Column(
-                        Modifier.align(Alignment.CenterEnd),
+                        Modifier.align(Alignment.CenterEnd).offset(y = rightRailDy),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         OrbButton("COLOR", expandedOrb == "COLOR", palette, {
@@ -702,6 +756,21 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             expandedOrb = if (expandedOrb == "THEMES") null else "THEMES"
                         })
                     }
+
+                    // Rail grips: drag to slide each orb rail vertically.
+                    // Fans and hit zones follow via the same rail offsets.
+                    RailGrip(
+                        palette,
+                        Modifier.align(Alignment.CenterStart).offset(x = 12.dp, y = leftRailDy - 180.dp),
+                        onDrag = { dyPx -> leftRailDy = clampRail(leftRailDy + with(density) { dyPx.toDp() }) },
+                        onDragEnd = { saveRail("rail_left_dp", leftRailDy) },
+                    )
+                    RailGrip(
+                        palette,
+                        Modifier.align(Alignment.CenterEnd).offset(x = (-12).dp, y = rightRailDy - 180.dp),
+                        onDrag = { dyPx -> rightRailDy = clampRail(rightRailDy + with(density) { dyPx.toDp() }) },
+                        onDragEnd = { saveRail("rail_right_dp", rightRailDy) },
+                    )
 
                     // Fans.
                     if (expandedOrb == "TOOLS") {
@@ -732,7 +801,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.LEFT,
-                            anchorNudgeY = (-47).dp,
+                            anchorNudgeY = (-47).dp + leftRailDy,
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -746,7 +815,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.LEFT,
-                            anchorNudgeY = 47.dp,
+                            anchorNudgeY = 47.dp + leftRailDy,
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -772,7 +841,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.RIGHT,
-                            anchorNudgeY = 41.dp,
+                            anchorNudgeY = 41.dp + rightRailDy,
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -785,7 +854,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.RIGHT,
-                            anchorNudgeY = 123.dp,
+                            anchorNudgeY = 123.dp + rightRailDy,
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -793,8 +862,11 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     // Fan panels.
                     if (expandedOrb == "COLOR") {
                         if (colorCustomOpen) {
-                            Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp)) {
-                                ColorPanel(state, palette) { canvasView?.requestRender() }
+                            Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp).offset { colorOff }) {
+                                Column {
+                                    PanelGrip(palette, onDrag = { d -> colorOff += d }, onDragEnd = { savePanelOff("poff_color", colorOff) })
+                                    ColorPanel(state, palette) { canvasView?.requestRender() }
+                                }
                             }
                         } else {
                             Box(Modifier.align(Alignment.Center)) {
@@ -806,31 +878,46 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         }
                     }
                     if (expandedOrb == "FX") {
-                        Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp)) {
-                            FxPanel(state, palette) {
-                                canvasView?.setShowChecker(state.showChecker)
-                                canvasView?.requestRender()
+                        Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp).offset { fxOff }) {
+                            Column {
+                                PanelGrip(palette, onDrag = { d -> fxOff += d }, onDragEnd = { savePanelOff("poff_fx", fxOff) })
+                                FxPanel(state, palette) {
+                                    canvasView?.setShowChecker(state.showChecker)
+                                    canvasView?.requestRender()
+                                }
                             }
                         }
                     }
                     if (brushLabOpen) {
-                        Box(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp)) {
-                            BrushLabPanel(state, palette)
+                        Box(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp).offset { brushOff }) {
+                            Column {
+                                PanelGrip(palette, onDrag = { d -> brushOff += d }, onDragEnd = { savePanelOff("poff_brush", brushOff) })
+                                BrushLabPanel(state, palette)
+                            }
                         }
                     }
                     if (timingOpen) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 8.dp)) {
-                            TimingPanel(state, palette) { canvasView?.requestRender() }
+                        Box(Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 8.dp).offset { timingOff }) {
+                            Column {
+                                PanelGrip(palette, onDrag = { d -> timingOff += d }, onDragEnd = { savePanelOff("poff_timing", timingOff) })
+                                TimingPanel(state, palette) { canvasView?.requestRender() }
+                            }
                         }
                     }
                     if (layersOpen) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp)) {
-                            LayersPanel(state, palette) { canvasView?.requestRender() }
+                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp).offset { layersOff }) {
+                            Column {
+                                PanelGrip(palette, onDrag = { d -> layersOff += d }, onDragEnd = { savePanelOff("poff_layers", layersOff) })
+                                LayersPanel(state, palette) { canvasView?.requestRender() }
+                            }
                         }
                     }
                     if (statementOpen) {
-                        Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp)) {
-                            CreatorStatementPanel(palette) { statementOpen = false }
+                        Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).offset { stmtOff }) {
+                            Column {
+                                PanelGrip(palette, onDrag = { d -> stmtOff += d }, onDragEnd = { savePanelOff("poff_stmt", stmtOff) })
+                                CreatorStatementPanel(palette) { statementOpen = false }
+                            }
                         }
                     }
                 }
