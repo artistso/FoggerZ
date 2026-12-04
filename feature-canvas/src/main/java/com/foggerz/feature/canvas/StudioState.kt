@@ -624,6 +624,22 @@ class StudioState : ViewModel() {
         activeLayerId = copy.id
     }
 
+    /**
+     * Picks a brush (TOOLS fan, Brush Lab, brush library). Picking a brush
+     * means "draw with this": it disarms the one-shot FILL and PICK tools.
+     * Before, a pick left an armed FILL/PICK in place, so the next canvas
+     * touch filled or sampled instead of drawing — the pick looked dead.
+     * Shape mode (LINE fan) is deliberately kept: shapes draw with the brush.
+     */
+    fun selectBrush(picked: Brush) {
+        brush = picked
+        val wasArmed = fillActive || eyedropperActive
+        fillActive = false
+        eyedropperActive = false
+        if (wasArmed) statusMessage = null
+        logEvent("brush: ${picked.name}")
+    }
+
     /** Applies a validated edit to the current brush (from the settings panel). */
     fun updateBrush(transform: (Brush) -> Brush) {
         brush = transform(brush)
@@ -681,10 +697,20 @@ class StudioState : ViewModel() {
     }
 
     /** Sets a cel's exposure span on ANY layer via the scene-wide op. */
-    fun setExposureOnLayer(layerId: String, frame: Int, newSpan: Int) {
-        if (newSpan < 1) return
+    fun setExposureOnLayer(layerId: String, frame: Int, newSpan: Int): Boolean {
+        if (newSpan < 1) return false
+        // Same guard as the ring (setExposure): shrinking removes frames
+        // scene-wide, so it is refused when another layer has cels there.
+        // The sheet used to skip this check and silently deleted them.
+        if (TimelineOps.exposureShrinkBlocked(scene, layerId, frame, newSpan)) {
+            statusMessage = "Can't shorten: another layer has cels in those frames"
+            logEvent("exposure refused: frame ${frame + 1} x$newSpan")
+            return false
+        }
         updateScene { TimelineOps.withExposure(it, layerId, frame, newSpan) }
+        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
         logEvent("exposure set: frame ${frame + 1} x$newSpan")
+        return true
     }
 
     /**
@@ -873,14 +899,7 @@ class StudioState : ViewModel() {
     fun setExposure(frame: Int, newSpan: Int): Boolean {
         if (newSpan < 1) return false
         if (!activeLayer.cels.containsKey(frame)) return false
-        val currentSpan = exposureSpan(frame)
-        if (newSpan < currentSpan) {
-            val removedRange = (frame + newSpan) until (frame + currentSpan)
-            val blocked = scene.layers.any { other ->
-                other.id != activeLayerId && other.cels.keys.any { it in removedRange }
-            }
-            if (blocked) return false
-        }
+        if (TimelineOps.exposureShrinkBlocked(scene, activeLayerId, frame, newSpan)) return false
         updateScene { TimelineOps.withExposure(it, activeLayerId, frame, newSpan) }
         currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
         return true

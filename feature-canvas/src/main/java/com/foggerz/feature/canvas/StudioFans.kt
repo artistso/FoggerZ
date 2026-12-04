@@ -425,7 +425,7 @@ fun BrushLabPanel(state: StudioState, palette: GlassPalette) {
                                         .clip(androidx.compose.foundation.shape.CircleShape)
                                         .background(palette.glassBrush)
                                         .border(if (brush.id == b.id) 2.dp else 1.dp, if (brush.id == b.id) Color.White else palette.rim, androidx.compose.foundation.shape.CircleShape)
-                                        .clickable { state.brush = brush },
+                                        .clickable { state.selectBrush(brush) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     BrushItemPreview(brush, palette.blush, Modifier.size(width = 30.dp, height = 14.dp))
@@ -446,7 +446,7 @@ fun BrushLabPanel(state: StudioState, palette: GlassPalette) {
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(palette.glassBrush)
                                         .border(if (brush.id == b.id) 2.dp else 1.dp, if (brush.id == b.id) Color.White else palette.rim, RoundedCornerShape(14.dp))
-                                        .clickable { state.brush = brush },
+                                        .clickable { state.selectBrush(brush) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     BrushItemPreview(brush, palette.blush, Modifier.size(width = 48.dp, height = 22.dp))
@@ -461,7 +461,7 @@ fun BrushLabPanel(state: StudioState, palette: GlassPalette) {
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                     ) {
                         com.foggerz.core.model.DefaultBrushes.all.forEach { brush ->
-                            BrushItemCard(brush, brush.id == b.id, palette) { state.brush = brush }
+                            BrushItemCard(brush, brush.id == b.id, palette) { state.selectBrush(brush) }
                         }
                     }
                 }
