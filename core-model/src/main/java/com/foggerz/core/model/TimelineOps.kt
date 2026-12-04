@@ -168,6 +168,23 @@ object TimelineOps {
         }
     }
 
+    /**
+     * True when [withExposure] would destroy work: shrinking the cel at
+     * [frame] on [layerId] to [newSpan] removes frames scene-wide, so any
+     * OTHER layer with an explicit cel in the removed range would lose it.
+     * Every caller (radial ring drag, exposure-sheet edge drag) must check
+     * this before shrinking — one guard, both surfaces.
+     */
+    fun exposureShrinkBlocked(scene: Scene, layerId: String, frame: Int, newSpan: Int): Boolean {
+        val layer = scene.layers.firstOrNull { it.id == layerId } ?: return false
+        if (!layer.cels.containsKey(frame)) return false
+        val nextCel = layer.cels.keys.filter { it > frame }.minOrNull()
+        val currentSpan = (nextCel ?: scene.frameCount) - frame
+        if (newSpan >= currentSpan) return false
+        val removed = (frame + newSpan) until (frame + currentSpan)
+        return scene.layers.any { other -> other.id != layerId && other.cels.keys.any { it in removed } }
+    }
+
     // ---- Range helpers ------------------------------------------------------
 
     private fun expandRange(range: IntRange, at: Int, count: Int, newFrameCount: Int): IntRange {
