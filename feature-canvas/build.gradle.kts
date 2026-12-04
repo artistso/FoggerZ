@@ -14,6 +14,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    // StudioState unit tests touch android.* only incidentally (none on the
+    // tested paths); return defaults instead of throwing "not mocked".
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 dependencies {
