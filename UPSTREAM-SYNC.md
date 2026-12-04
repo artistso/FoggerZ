@@ -64,3 +64,27 @@ limit (155 KB–1.35 MB) went by delete + browser upload (commits 7b2ab59,
 4f40d1d, 78eb008, 7067863, b0434e1); the pilot file was verified
 byte-identical before the rest followed. `LayersDropTest.kt` deletion
 landed as commit fa10fd9. Sync #1 is closed.
+
+## Sync #2 check — 2026-12-04 (pending, nothing pulled)
+
+Upstream has moved: `artcraft-android/procraft` now redirects to
+[bearcraft-studios/procraft](https://github.com/bearcraft-studios/procraft).
+
+- **Upstream PR #487** "Localize the app, bundled plugins, and brush
+  library" (lashmanRB, opened 2026-12-01): **still open, not merged**
+  (GitHub reports it as conflicting with upstream `main`), checked
+  2026-12-04. 324 files, about +100k/−5k lines: `crates/core` (126 files,
+  brush-name and UI catalogs), `crates/engine` (3), `android/app` (47),
+  `ios/` (~62), `desktop/` (58), `plugins/` (~20), plus `.github` (an
+  i18n CI job), `tools/check_i18n.py` and the README.
+- **Status: PENDING.** FoggerZ only takes merged upstream `main`, never an
+  open PR branch. Re-check at the next sync.
+- **When it merges:** pull only the `crates/` and `android/` parts, on
+  their own branch/PR. Skip `desktop/` and `ios/` (Android-only policy) and
+  upstream `.github/` (FoggerZ runs its own workflows). Decide on
+  `plugins/` and `tools/check_i18n.py` then: sync #1 never touched them.
+  The Glass Horizon app at the repo root (`com.foggerz.studio`) would be
+  untouched: none of the PR's files are in the root modules, and the
+  root Gradle build includes none of `crates/` or `android/`.
+- **Effect on the Foggerz APK / v0.1.0:** none either way (the Foggerz APK
+  does not build `crates/` or `android/`).
