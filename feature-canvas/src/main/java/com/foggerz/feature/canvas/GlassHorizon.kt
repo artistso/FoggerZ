@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
@@ -27,12 +30,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Glass Horizon — the InkFrame interface, native. Theme tokens and primitives
@@ -98,11 +103,30 @@ fun GlassPanel(palette: GlassPalette, modifier: Modifier = Modifier, content: @C
     }
 }
 
+/**
+ * Claims every touch that lands on this element so nothing BENEATH it acts
+ * on it. Place it before `clickable`/gesture modifiers: those (inner) see
+ * the down first in the Main pass, then this consumes it, so the stage's
+ * ring handler (an ancestor, also Main pass) skips the touch and the canvas
+ * (a sibling below, Final pass via interop) is never hit. This replaces the
+ * hand-maintained geometric "exclusion zones" StudioScreen used to keep in
+ * sync with the orb/fan/panel layout — when those drifted (font scale, rail
+ * slides, panel sizes), the ring stole taps and its tracking loop consumed
+ * the UP, cancelling the orb's or puck's click.
+ */
+fun Modifier.claimTouches(): Modifier = this.pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        down.consume()
+    }
+}
+
 /** A smaller glass card used for orb fan panels (COLOR / FX / Brush Lab…). */
 @Composable
 fun GlassCard(palette: GlassPalette, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier = modifier
+            .claimTouches()
             .clip(RoundedCornerShape(18.dp))
             // Deep backing first: at glass-only alpha the panel text washes
             // out over the bright canvas (Steven, run #13: FX panel unreadable).
@@ -126,14 +150,18 @@ fun OrbButton(
     palette: GlassPalette,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onDiscPositioned: (LayoutCoordinates) -> Unit = {},
 ) {
     Column(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.claimTouches().clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .size(54.dp)
+                // The fan anchors on this MEASURED disc centre (not on a
+                // constant that assumed a label height and rail spacing).
+                .onGloballyPositioned(onDiscPositioned)
                 .clip(CircleShape)
                 .background(if (selected) palette.accentBrush else palette.glassBrush)
                 .border(1.dp, palette.rim, CircleShape),
@@ -160,55 +188,21 @@ data class FanKid(val label: String, val selected: Boolean = false, val onClick:
 
 enum class FanSide { LEFT, RIGHT }
 
-/** One placed fan puck: centre (dp, from the stage's top-left) + puck diameter. */
-data class FanPuckSpot(val cx: androidx.compose.ui.unit.Dp, val cy: androidx.compose.ui.unit.Dp, val puck: androidx.compose.ui.unit.Dp, val index: Int)
-
 /**
- * The fan's geometry, shared by [OrbFan] (which draws it) and by
- * StudioScreen's ring gesture handler (which must never eat a tap that
- * lands on a puck or an orb). Two concentric arcs — 5 inner (98.dp radius,
- * 46.dp pucks), the rest outer (156.dp, 50.dp) — Fibonacci counts, spread
- * over 124°, anchored at the orb's centre: x = 27.dp from the stage edge
- * (the orb column is 54.dp wide), y = stage centre + [anchorNudgeY].
- */
-fun fanPuckSpots(
-    count: Int,
-    side: FanSide,
-    anchorNudgeY: androidx.compose.ui.unit.Dp,
-    stageW: androidx.compose.ui.unit.Dp,
-    stageH: androidx.compose.ui.unit.Dp,
-): List<FanPuckSpot> {
-    if (count <= 0) return emptyList()
-    val anchorX = if (side == FanSide.LEFT) 27.dp else stageW - 27.dp
-    val anchorY = stageH / 2 + anchorNudgeY
-    val dir = if (side == FanSide.LEFT) 1.0 else -1.0
-    return List(count) { i ->
-        val inner = i < 5
-        val radius = if (inner) 98.dp else 156.dp
-        val puck = if (inner) 46.dp else 50.dp
-        val j = if (inner) i else i - 5
-        val arcCount = if (inner) minOf(count, 5) else count - 5
-        val frac = if (arcCount == 1) 0.5f else j.toFloat() / (arcCount - 1)
-        val rad = Math.toRadians(-62.0 + frac * 124.0)
-        FanPuckSpot(
-            cx = anchorX + radius * (cos(rad) * dir).toFloat(),
-            cy = anchorY + radius * sin(rad).toFloat(),
-            puck = puck,
-            index = i,
-        )
-    }
-}
-
-/**
- * A radial fan of kid chips arcing away from an edge orb. LEFT fans open
+ * A radial fan of kid pucks arcing away from an edge orb. LEFT fans open
  * rightward, RIGHT fans open leftward; kids spread over a 124° arc.
+ * [anchorPx] is the orb disc's measured centre in this fan's (= the stage
+ * content's) coordinates; geometry is [GestureMath.fanPucks], which clamps
+ * the fan inside the stage. Each kid's disc AND caption are one tap target
+ * (see [GestureMath.kidHitRect]) and claim their touches, so a pick can
+ * never fall through to the ring or the canvas.
  */
 @Composable
 fun OrbFan(
     kids: List<FanKid>,
     palette: GlassPalette,
     side: FanSide,
-    anchorNudgeY: androidx.compose.ui.unit.Dp = 0.dp,
+    anchorPx: Offset?,
     onKidTap: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -217,32 +211,41 @@ fun OrbFan(
     // concentric arcs (5 inner, 8 outer — Fibonacci counts), fills cycling
     // the concept colour selector: deep magenta, rose quartz, shadow
     // magenta, blush white, forbidden deep violet (palette tokens, so the
-    // blue/graphite themes recolour too). Geometry lives in fanPuckSpots
-    // so the gesture layer can agree with the drawing, exactly.
+    // blue/graphite themes recolour too).
     val puckColors = listOf(
         palette.accentDeep, palette.rose, palette.accent, palette.blush, palette.violet,
     )
+    val density = LocalDensity.current
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val spots = fanPuckSpots(kids.size, side, anchorNudgeY, maxWidth, maxHeight)
-        for (spot in spots) {
-            val kid = kids[spot.index]
-            val colorIndex = if (spot.index < 5) spot.index else 2 + (spot.index - 5)
+        val stageW = maxWidth.value
+        val stageH = maxHeight.value
+        val left = side == FanSide.LEFT
+        val anchorDp = anchorPx?.let { with(density) { Offset(it.x.toDp().value, it.y.toDp().value) } }
+            ?: Offset(if (left) 27f else stageW - 27f, stageH / 2f)
+        val pucks = GestureMath.fanPucks(kids.size, left, anchorDp.x, anchorDp.y, stageW, stageH)
+        for (p in pucks) {
+            val kid = kids[p.index]
+            val colorIndex = if (p.index < 5) p.index else 2 + (p.index - 5)
             val fill = puckColors[colorIndex % puckColors.size]
             val lightPuck = fill == palette.rose || fill == palette.blush
+            val hit = GestureMath.kidHitRect(p)
             Column(
-                modifier = Modifier.offset(x = spot.cx - spot.puck / 2, y = spot.cy - spot.puck / 2),
+                modifier = Modifier
+                    .offset(x = hit[0].dp, y = hit[1].dp)
+                    .width((hit[2] - hit[0]).dp)
+                    .claimTouches()
+                    .clickable { onKidTap(kid.label); kid.onClick() },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(spot.puck)
+                        .size(p.diameter.dp)
                         .clip(CircleShape)
                         .background(
                             if (kid.selected) palette.accentBrush
                             else Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.72f))),
                         )
-                        .border(1.5.dp, palette.rim, CircleShape)
-                        .clickable { onKidTap(kid.label); kid.onClick() },
+                        .border(1.5.dp, palette.rim, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (kid.label.length <= 4) {
@@ -254,7 +257,14 @@ fun OrbFan(
                     }
                 }
                 if (kid.label.length > 4) {
-                    Text(text = kid.label, color = palette.blush, fontSize = 8.sp)
+                    Text(
+                        text = kid.label,
+                        color = palette.blush,
+                        fontSize = 8.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
@@ -375,6 +385,7 @@ fun PanelGrip(
         Modifier
             .fillMaxWidth()
             .height(20.dp)
+            .claimTouches()
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = onDragEnd,
@@ -413,6 +424,7 @@ fun RailGrip(
             .clip(CircleShape)
             .background(palette.deepBg.copy(alpha = 0.85f))
             .border(1.5.dp, palette.accent.copy(alpha = 0.8f), CircleShape)
+            .claimTouches()
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = onDragEnd,

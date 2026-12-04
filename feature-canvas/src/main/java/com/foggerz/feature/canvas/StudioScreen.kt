@@ -93,10 +93,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
@@ -311,7 +313,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
     if (state.showBrushLibrary) {
         BrushLibraryDialog(
-            onSelect = { state.brush = it; state.showBrushLibrary = false },
+            onSelect = { state.selectBrush(it); state.showBrushLibrary = false },
             onDismiss = { state.showBrushLibrary = false },
         )
     }
@@ -346,6 +348,16 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var leftRailDy by remember { mutableStateOf(0.dp) }
     var rightRailDy by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
+    // Measured orb disc centres (root px) + the stage content origin: the
+    // fans anchor on what is actually drawn, wherever font scale, rail
+    // slides or layout put the orbs.
+    var stageContentOrigin by remember { mutableStateOf(Offset.Zero) }
+    val orbCentresRoot = remember { androidx.compose.runtime.mutableStateMapOf<String, Offset>() }
+    fun orbAnchor(label: String): Offset? = orbCentresRoot[label]?.let { it - stageContentOrigin }
+    fun recordOrb(label: String): (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { c ->
+        val centre = c.positionInRoot() + Offset(c.size.width / 2f, c.size.height / 2f)
+        if (orbCentresRoot[label] != centre) orbCentresRoot[label] = centre
+    }
     fun clampRail(dy: Dp): Dp {
         val maxDy = maxOf(40.dp, with(density) { (stageSize.height / 2).toDp() } - 170.dp)
         return dy.coerceIn(-maxDy, maxDy)
@@ -476,43 +488,50 @@ fun StudioScreen(state: StudioState = viewModel()) {
         }
 
         // Stage: glass frame, canvas, radial ring, edge orbs + fans.
-        // Ring taps are handled HERE, in the Initial pass: a down that lands
-        // on a ring slot is consumed (select + scrub); any other down is
-        // left unconsumed so it reaches the AndroidView canvas below. The
-        // ring composable itself carries no pointer input — a full-size
-        // pointerInput overlay starves the AndroidView of touches.
         //
-        // Two hard rules, from dead orbs/fans on device (runs #21/#22):
-        //  - Coordinates: this handler receives STAGE coordinates, but the
-        //    ring is drawn inside the glass panel, inset by its 10.dp
-        //    padding. All slot math below runs in PANEL coordinates
-        //    (position minus the inset; plan built on the panel size), so
-        //    the tappable ring is the drawn ring. Before this, the kill
-        //    zone sat ~10.dp off the drawn ring — right on the orbs.
-        //  - Exclusions: a down on an orb, an open fan's puck, or an open
-        //    panel is never claimed here. The nested tracking loop below
-        //    consumes the tap's UP, and a consumed up cancels the child's
-        //    clickable — that is what killed the orbs and the fans. The
-        //    pointerInput keys likewise exclude currentFrame/frameCount:
-        //    keying on them restarted this handler mid-drag the moment a
-        //    scrub stepped a frame, killing ring drags after one step.
+        // Ring gestures are handled HERE, at the stage, in the MAIN pass —
+        // after every child has seen the touch. Arbitration is by
+        // consumption, not by geometry:
+        //  - orbs, fan kids, rail/panel grips and glass panels claim their
+        //    downs (Modifier.claimTouches), so this handler skips them;
+        //  - a down on a ring slot is consumed here, so the canvas (an
+        //    AndroidView, which receives touches in the Final pass) never
+        //    paints under a ring gesture;
+        //  - any other down is left alone and reaches the canvas.
+        // The previous Initial-pass handler had to guess, from a copy of
+        // the orb/fan/panel layout constants, which downs to leave alone;
+        // whenever that copy drifted from what was drawn it stole the tap
+        // and its tracking loop consumed the UP, cancelling the orb's or
+        // fan kid's click (Steven's run #22 report: fans dead, brush picks
+        // dead). That exclusion list is gone.
+        //
+        // Coordinates: this handler receives STAGE coordinates; the ring is
+        // drawn inside the glass panel, inset by its 10.dp padding, so all
+        // slot math runs in PANEL coordinates. Keys exclude
+        // currentFrame/frameCount (keying on them restarted the handler
+        // mid-drag the moment a scrub stepped a frame).
         Box(
             Modifier.weight(1f).padding(horizontal = 10.dp).testTag("glass_horizon_workspace")
                 .onSizeChanged { stageSize = it }
-                .pointerInput(stageSize, allRings, state.canvasShape, expandedOrb, brushLabOpen, timingOpen, layersOpen, statementOpen, colorCustomOpen) {
+                .pointerInput(stageSize, allRings, state.canvasShape) {
                     val marginPx = 40.dp.toPx()
                     val hugPx = 16.dp.toPx()
                     val gapPx = 30.dp.toPx()
-                    val hitRadius = 26.dp.toPx()
+                    // Grab zone around a slot (was 26.dp) and the travel that
+                    // turns a press into a drag (was 14.dp): forgiving on a tablet.
+                    val hitRadius = 30.dp.toPx()
+                    val dragStartPx = 10.dp.toPx()
+                    val stretchStepPx = 22.dp.toPx()
                     val insetPx = 10.dp.toPx()
                     val innerW = (stageSize.width - 2 * insetPx).toInt().coerceAtLeast(0)
                     val innerH = (stageSize.height - 2 * insetPx).toInt().coerceAtLeast(0)
                     val innerSize = IntSize(innerW, innerH)
+                    val square = state.canvasShape == CanvasShape.SQUARE
                     fun currentSlots(): List<RingSlot> {
                         val plan = ringPlanFor(innerSize, state.scene.frameCount, marginPx, hugPx, gapPx, state.canvasShape)
                         return visibleSlots(plan, allRings, focusRingOf(plan, state.currentFrame))
                     }
-                    fun nearestIn(slots: List<RingSlot>, pos: Offset): RingSlot? {
+                    fun nearestIn(slots: List<RingSlot>, pos: Offset, radius: Float = hitRadius): RingSlot? {
                         var best: RingSlot? = null
                         var bestD = Float.MAX_VALUE
                         for (s in slots) {
@@ -521,60 +540,16 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             val d = dx * dx + dy * dy
                             if (d < bestD) { bestD = d; best = s }
                         }
-                        return if (best != null && bestD <= hitRadius * hitRadius) best else null
-                    }
-                    // Zones this handler must never claim (panel coords):
-                    // the six orbs, the open fan's pucks, the open panels.
-                    fun excluded(pos: Offset): Boolean {
-                        val w = innerW.toFloat()
-                        val h = innerH.toFloat()
-                        val orbR = 42.dp.toPx()
-                        val lx = 27.dp.toPx()
-                        val rx = w - 27.dp.toPx()
-                        val lDy = leftRailDy.toPx()
-                        val rDy = rightRailDy.toPx()
-                        val orbCentres = listOf(
-                            Offset(lx, h / 2 - 47.dp.toPx() + lDy), Offset(lx, h / 2 + 47.dp.toPx() + lDy),
-                            Offset(rx, h / 2 - 123.dp.toPx() + rDy), Offset(rx, h / 2 - 41.dp.toPx() + rDy),
-                            Offset(rx, h / 2 + 41.dp.toPx() + rDy), Offset(rx, h / 2 + 123.dp.toPx() + rDy),
-                        )
-                        if (orbCentres.any { (pos - it).getDistance() <= orbR }) return true
-                        // Rail grips (above each orb column) are drag zones.
-                        val gripR = 24.dp.toPx()
-                        if ((pos - Offset(lx, h / 2 - 180.dp.toPx() + lDy)).getDistance() <= gripR) return true
-                        if ((pos - Offset(rx, h / 2 - 180.dp.toPx() + rDy)).getDistance() <= gripR) return true
-                        val fanSpec = when (expandedOrb) {
-                            "TOOLS" -> Triple(9, FanSide.LEFT, (-47).dp + leftRailDy)
-                            "LINE" -> Triple(4, FanSide.LEFT, 47.dp + leftRailDy)
-                            "ACTIONS" -> Triple(10, FanSide.RIGHT, 41.dp + rightRailDy)
-                            "THEMES" -> Triple(3, FanSide.RIGHT, 123.dp + rightRailDy)
-                            else -> null
-                        }
-                        if (fanSpec != null) {
-                            val spots = fanPuckSpots(fanSpec.first, fanSpec.second, fanSpec.third, innerSize.width.toDp(), innerSize.height.toDp())
-                            if (spots.any { spot ->
-                                    val c = Offset(spot.cx.toPx(), spot.cy.toPx())
-                                    (pos - c).getDistance() <= spot.puck.toPx() / 2f + 8.dp.toPx()
-                                }) return true
-                        }
-                        // Panel zones shift by each panel's drag offset.
-                        fun shifted(off: IntOffset) = Offset(pos.x - off.x, pos.y - off.y)
-                        if (timingOpen) { val p = shifted(timingOff); if (p.x > w - 280.dp.toPx() && p.y < 616.dp.toPx()) return true }
-                        if (layersOpen) { val p = shifted(layersOff); if (p.x > w - 280.dp.toPx() && p.y > h - 348.dp.toPx()) return true }
-                        if (brushLabOpen) { val p = shifted(brushOff); if (p.x < 280.dp.toPx() && p.y < 536.dp.toPx()) return true }
-                        if (expandedOrb == "FX") { val p = shifted(fxOff); if (p.x > w - 320.dp.toPx() && p.y < 600.dp.toPx()) return true }
-                        if (expandedOrb == "COLOR" && colorCustomOpen) { val p = shifted(colorOff); if (p.x > w - 320.dp.toPx() && p.y < 436.dp.toPx()) return true }
-                        if (statementOpen) { val p = shifted(stmtOff); if (p.y < 424.dp.toPx() &&
-                            p.x > w / 2 - 220.dp.toPx() && p.x < w / 2 + 220.dp.toPx()) return true }
-                        return false
+                        return if (best != null && bestD <= radius * radius) best else null
                     }
                     awaitPointerEventScope {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val event = awaitPointerEvent(PointerEventPass.Main)
                             val change = event.changes.firstOrNull() ?: continue
-                            if (!change.changedToDownIgnoreConsumed()) continue
+                            // changedToDown() is false when a child already
+                            // consumed the down (orb, fan kid, grip, panel).
+                            if (!change.changedToDown()) continue
                             val downPos = change.position - Offset(insetPx, insetPx)
-                            if (excluded(downPos)) continue // orb / fan / panel: the child gets its tap
                             val slots = currentSlots()
                             val slot = nearestIn(slots, downPos) ?: continue // not a slot: canvas gets the touch
                             change.consume()
@@ -582,68 +557,85 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             state.logEvent("frame -> ${slot.index + 1} (ring tap)")
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             canvasView?.requestRender()
-                            // Drag on a slot holding a cel: tangential drag MOVES
-                            // the cel (leaves a gap); radial drag STRETCHES its
-                            // exposure. Slots without cels keep tap/scrub behaviour.
-                            val startHasCel = state.activeLayer.cels.containsKey(slot.index)
-                            val startSpan = if (startHasCel) state.exposureSpan(slot.index) else 1
+                            // A press on a slot where a cel STARTS can drag
+                            // that cel: along the ring = MOVE (leaves a gap),
+                            // outward/inward = STRETCH its exposure. The mode
+                            // locks once, after dragStartPx of travel. Held
+                            // and empty slots keep tap/scrub behaviour.
+                            val owner = if (state.activeLayer.cels.containsKey(slot.index)) slot.index else null
+                            val startSpan = if (owner != null) state.exposureSpan(owner) else 1
+                            val normal = GestureMath.ringNormal(
+                                slot.x, slot.y, innerW / 2f, innerH / 2f, slot.rx, slot.ry, square,
+                            )
                             val startPos = downPos
-                            val centre = Offset(innerW / 2f, innerH / 2f)
-                            val startRadius = (startPos - centre).getDistance()
-                            var dragging = false
-                            var dragStretch = false
+                            var mode: GestureMath.RingDragMode? = null
                             var up = false
                             while (!up) {
-                                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                val ch = ev.changes.firstOrNull() ?: break
+                                val ev = awaitPointerEvent(PointerEventPass.Main)
+                                val ch = ev.changes.firstOrNull { it.id == change.id } ?: break
                                 if (!ch.pressed) {
                                     ch.consume()
-                                    if (dragging) {
-                                        if (dragStretch) {
+                                    if (mode != null && owner != null) {
+                                        if (mode == GestureMath.RingDragMode.STRETCH) {
                                             if (ringDragSpan >= 1 && ringDragSpan != startSpan) {
-                                                state.setExposure(slot.index, ringDragSpan)
-                                                state.logEvent("exposure set: frame ${slot.index + 1} x$ringDragSpan (ring drag)")
+                                                if (state.setExposure(owner, ringDragSpan)) {
+                                                    state.logEvent("exposure set: frame ${owner + 1} x$ringDragSpan (ring drag)")
+                                                } else {
+                                                    state.statusMessage = "Can't shorten: another layer has cels in those frames"
+                                                    state.logEvent("exposure refused: frame ${owner + 1} x$ringDragSpan (ring drag)")
+                                                }
                                             }
-                                        } else if (ringDragHover >= 0 && ringDragHover != slot.index) {
-                                            state.moveCel(slot.index, ringDragHover)
-                                            state.logEvent("cel moved: ${slot.index + 1} -> ${ringDragHover + 1} (ring drag)")
+                                        } else if (ringDragHover >= 0 && ringDragHover != owner) {
+                                            state.moveCel(owner, ringDragHover)
+                                            state.logEvent("cel moved: ${owner + 1} -> ${ringDragHover + 1} (ring drag)")
                                         }
-                                        ringDragSource = -1
-                                        ringDragHover = -1
-                                        ringDragSpan = 0
-                                        canvasView?.requestRender()
                                     }
+                                    ringDragSource = -1
+                                    ringDragHover = -1
+                                    ringDragSpan = 0
+                                    canvasView?.requestRender()
                                     up = true
                                 } else if (ch.positionChanged()) {
                                     ch.consume()
                                     val pos = ch.position - Offset(insetPx, insetPx)
-                                    if (!dragging && startHasCel &&
-                                        (pos - startPos).getDistance() > 14.dp.toPx()
-                                    ) {
-                                        dragging = true
-                                        ringDragSource = slot.index
-                                        ringDragHover = slot.index
-                                        ringDragSpan = 0
-                                    }
-                                    if (dragging) {
-                                        val radialDelta =
-                                            (pos - centre).getDistance() - startRadius
-                                        dragStretch = kotlin.math.abs(radialDelta) > 30.dp.toPx()
-                                        if (dragStretch) {
-                                            ringDragSpan = (startSpan +
-                                                (radialDelta / 22.dp.toPx()).roundToInt())
-                                                .coerceAtLeast(1)
-                                        } else {
+                                    val d = pos - startPos
+                                    if (mode == null && owner != null) {
+                                        mode = GestureMath.lockRingMode(d.x, d.y, normal, dragStartPx)
+                                        if (mode != null) {
+                                            ringDragSource = owner
+                                            ringDragHover = owner
                                             ringDragSpan = 0
-                                            nearestIn(slots, pos)?.let { ringDragHover = it.index }
+                                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                         }
-                                    } else {
-                                        nearestIn(slots, pos)?.let {
-                                            if (it.index != state.currentFrame) {
-                                                state.setFrame(it.index)
-                                                state.logEvent("frame -> ${it.index + 1} (ring scrub)")
-                                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                                canvasView?.requestRender()
+                                    }
+                                    when (mode) {
+                                        GestureMath.RingDragMode.STRETCH -> {
+                                            val radial = GestureMath.radialComponent(d.x, d.y, normal)
+                                            val span = GestureMath.stretchSpan(startSpan, radial, stretchStepPx)
+                                            if (span != ringDragSpan) {
+                                                ringDragSpan = span
+                                                state.statusMessage = "$span frame${if (span == 1) "" else "s"} · hold"
+                                            }
+                                        }
+                                        GestureMath.RingDragMode.MOVE -> {
+                                            // Generous while dragging: nearest slot within 2× the grab zone.
+                                            nearestIn(slots, pos, hitRadius * 2f)?.let { over ->
+                                                val dest = GestureMath.moveDestination(owner!!, slot.index, over.index, state.scene.frameCount)
+                                                if (dest != ringDragHover) {
+                                                    ringDragHover = dest
+                                                    state.statusMessage = "Move cel ${owner + 1} → ${dest + 1}"
+                                                }
+                                            }
+                                        }
+                                        null -> if (owner == null) {
+                                            // No cel to drag here: the press scrubs.
+                                            nearestIn(slots, pos)?.let {
+                                                if (it.index != state.currentFrame) {
+                                                    state.setFrame(it.index)
+                                                    state.logEvent("frame -> ${it.index + 1} (ring scrub)")
+                                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                                    canvasView?.requestRender()
+                                                }
                                             }
                                         }
                                     }
@@ -654,7 +646,12 @@ fun StudioScreen(state: StudioState = viewModel()) {
                 },
         ) {
             GlassPanel(palette, Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.fillMaxSize().onGloballyPositioned { c ->
+                        val o = c.positionInRoot()
+                        if (o != stageContentOrigin) stageContentOrigin = o
+                    },
+                ) {
                                         AndroidView(
                         factory = { ctx ->
                             CanvasView(
@@ -703,6 +700,12 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             }
                         },
                         update = { view ->
+                            // The view mirrors the armed one-shot tools from
+                            // state on every change, so no code path (brush
+                            // pick, panel, fan) can leave the canvas armed
+                            // for FILL/PICK after the state was disarmed.
+                            view.eyedropperActive = state.eyedropperActive
+                            view.fillActive = state.fillActive
                             view.shapeMode = state.shapeMode
                             view.canvasShape = state.canvasShape
                         },
@@ -727,11 +730,11 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         OrbButton("TOOLS", expandedOrb == "TOOLS", palette, {
                             state.logEvent("orb: TOOLS")
                             expandedOrb = if (expandedOrb == "TOOLS") null else "TOOLS"
-                        })
+                        }, onDiscPositioned = recordOrb("TOOLS"))
                         OrbButton("LINE", expandedOrb == "LINE", palette, {
                             state.logEvent("orb: LINE")
                             expandedOrb = if (expandedOrb == "LINE") null else "LINE"
-                        })
+                        }, onDiscPositioned = recordOrb("LINE"))
                     }
                     // Right orbs: COLOR, FX, ACTIONS, THEMES.
                     Column(
@@ -742,19 +745,19 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             state.logEvent("orb: COLOR")
                             if (expandedOrb == "COLOR") colorCustomOpen = false
                             expandedOrb = if (expandedOrb == "COLOR") null else "COLOR"
-                        })
+                        }, onDiscPositioned = recordOrb("COLOR"))
                         OrbButton("FX", expandedOrb == "FX", palette, {
                             state.logEvent("orb: FX")
                             expandedOrb = if (expandedOrb == "FX") null else "FX"
-                        })
+                        }, onDiscPositioned = recordOrb("FX"))
                         OrbButton("ACTIONS", expandedOrb == "ACTIONS", palette, {
                             state.logEvent("orb: ACTIONS")
                             expandedOrb = if (expandedOrb == "ACTIONS") null else "ACTIONS"
-                        })
+                        }, onDiscPositioned = recordOrb("ACTIONS"))
                         OrbButton("THEMES", expandedOrb == "THEMES", palette, {
                             state.logEvent("orb: THEMES")
                             expandedOrb = if (expandedOrb == "THEMES") null else "THEMES"
-                        })
+                        }, onDiscPositioned = recordOrb("THEMES"))
                     }
 
                     // Rail grips: drag to slide each orb rail vertically.
@@ -777,7 +780,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         OrbFan(
                             kids = com.foggerz.core.model.DefaultBrushes.all.map { b ->
                                 FanKid(b.name, state.brush.id == b.id) {
-                                    state.brush = b
+                                    state.selectBrush(b)
                                     expandedOrb = null
                                 }
                             } + listOf(
@@ -801,7 +804,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.LEFT,
-                            anchorNudgeY = (-47).dp + leftRailDy,
+                            anchorPx = orbAnchor("TOOLS"),
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -815,7 +818,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.LEFT,
-                            anchorNudgeY = 47.dp + leftRailDy,
+                            anchorPx = orbAnchor("LINE"),
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -841,7 +844,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.RIGHT,
-                            anchorNudgeY = 41.dp + rightRailDy,
+                            anchorPx = orbAnchor("ACTIONS"),
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
@@ -854,7 +857,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             ),
                             palette = palette,
                             side = FanSide.RIGHT,
-                            anchorNudgeY = 123.dp + rightRailDy,
+                            anchorPx = orbAnchor("THEMES"),
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
