@@ -86,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.geometry.Offset
@@ -321,7 +322,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
 
     val palette = GlassPalettes.getValue(state.glassTheme)
-    var expandedOrb by remember { mutableStateOf<String?>(null) }
+    var fans by remember { mutableStateOf(FanStack()) }
     var showSheet by remember { mutableStateOf(false) }
     // Radial-ring cel drag state (move / exposure stretch previews).
     var ringDragSource by remember { mutableStateOf(-1) }
@@ -372,6 +373,115 @@ fun StudioScreen(state: StudioState = viewModel()) {
     }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
+
+    // --- Orb fans: kid lists + collision-aware layout -------------------
+    // One source of truth for where every fan kid sits (dp, stage-content
+    // coordinates): the fans draw from it, the ring dims the beads under
+    // it, and the ring's touch handler leaves those beads alone.
+    val toolsKids = DefaultBrushes.all.map { b ->
+        FanKid(b.name, state.brush.id == b.id) {
+            state.selectBrush(b)
+            fans = fans.closeUnpinned()
+        }
+    } + listOf(
+        FanKid("LIBRARY", false) { state.showBrushLibrary = true; fans = fans.closeUnpinned() },
+        FanKid("PICK", state.eyedropperActive) {
+            state.eyedropperActive = !state.eyedropperActive
+            state.fillActive = false
+            canvasView?.eyedropperActive = state.eyedropperActive
+            canvasView?.fillActive = false
+            state.statusMessage = if (state.eyedropperActive) "Eyedropper: tap the canvas" else null
+            fans = fans.closeUnpinned()
+        },
+        FanKid("FILL", state.fillActive) {
+            state.fillActive = !state.fillActive
+            state.eyedropperActive = false
+            canvasView?.fillActive = state.fillActive
+            canvasView?.eyedropperActive = false
+            state.statusMessage = if (state.fillActive) "Fill: tap an area" else null
+            fans = fans.closeUnpinned()
+        },
+    )
+    val lineKids = listOf(
+        FanKid("PEN", state.shapeMode == ShapeMode.FREE) { state.shapeMode = ShapeMode.FREE; fans = fans.closeUnpinned() },
+        FanKid("LINE", state.shapeMode == ShapeMode.LINE) { state.shapeMode = ShapeMode.LINE; fans = fans.closeUnpinned() },
+        FanKid("RECT", state.shapeMode == ShapeMode.RECT) { state.shapeMode = ShapeMode.RECT; fans = fans.closeUnpinned() },
+        FanKid("OVAL", state.shapeMode == ShapeMode.ELLIPSE) { state.shapeMode = ShapeMode.ELLIPSE; fans = fans.closeUnpinned() },
+    )
+    val actionKids = listOf(
+        FanKid("UNDO", false) { canvasView?.undo(); state.logEvent("undo"); fans = fans.closeUnpinned() },
+        FanKid("REDO", false) { canvasView?.redo(); state.logEvent("redo"); fans = fans.closeUnpinned() },
+        FanKid("REPORT .JSON", false) { reportJsonLauncher.launch("foggerz-report.json"); fans = fans.closeUnpinned() },
+        FanKid("REPORT .MD", false) { reportMdLauncher.launch("foggerz-report.md"); fans = fans.closeUnpinned() },
+        FanKid("OPEN", false) { onOpen(); fans = fans.closeUnpinned() },
+        FanKid("SAVE", false) { onSave(); fans = fans.closeUnpinned() },
+        FanKid("EXPORT", false) { showExportDialog = true; fans = fans.closeUnpinned() },
+        FanKid("NEW", false) {
+            autosaveFile.delete()
+            lastAutosaved = null
+            state.replaceProject(StudioState.newProject())
+            canvasView?.resetForNewDocument()
+            fans = fans.closeUnpinned()
+        },
+        FanKid("FIT", false) { canvasView?.fitToScreen(); fans = fans.closeUnpinned() },
+        FanKid("100%", false) { canvasView?.resetZoom(); fans = fans.closeUnpinned() },
+    )
+    fun themeKid(kind: GlassThemeKind, name: String): FanKid {
+        val tp = GlassPalettes.getValue(kind)
+        // Quartered swatch disc: the theme's own accent / midtone / shadow / highlight.
+        return FanKid(name, state.glassTheme == kind, swatch = listOf(tp.accent, tp.rose, tp.accentDeep, tp.blush)) {
+            state.glassTheme = kind
+            fans = fans.closeUnpinned()
+        }
+    }
+    val themeKids = listOf(
+        themeKid(GlassThemeKind.ROSE, "ROSE"),
+        themeKid(GlassThemeKind.BLUE, "BLUE"),
+        themeKid(GlassThemeKind.GRAPHITE, "GRAPHITE"),
+    )
+    val fanSpecs = listOf(
+        Triple("TOOLS", toolsKids, true),
+        Triple("LINE", lineKids, true),
+        Triple("ACTIONS", actionKids, false),
+        Triple("THEMES", themeKids, false),
+    )
+    val innerWDp = with(density) { stageSize.width.toDp().value } - 20f
+    val innerHDp = with(density) { stageSize.height.toDp().value } - 20f
+    fun fanAnchorDp(orb: String, left: Boolean): Offset =
+        orbAnchor(orb)?.let { with(density) { Offset(it.x.toDp().value, it.y.toDp().value) } }
+            ?: Offset(if (left) 27f else innerWDp - 27f, innerHDp / 2f)
+    fun fanObstacles(): List<FloatArray> {
+        val rects = ArrayList<FloatArray>()
+        for (orb in listOf("TOOLS", "LINE", "COLOR", "FX", "ACTIONS", "THEMES")) {
+            orbAnchor(orb)?.let { a ->
+                with(density) { rects += GestureMath.orbRect(a.x.toDp().value, a.y.toDp().value) }
+            }
+        }
+        // Rail grips (30 dp pucks, 12 dp in from the edge, 180 dp above rail centre).
+        val gy = innerHDp / 2f - 180f
+        rects += floatArrayOf(12f, gy + leftRailDy.value - 15f, 42f, gy + leftRailDy.value + 15f)
+        rects += floatArrayOf(innerWDp - 42f, gy + rightRailDy.value - 15f, innerWDp - 12f, gy + rightRailDy.value + 15f)
+        return rects
+    }
+    // Layouts are memoised per orb on their inputs: the packing search is
+    // cheap but StudioScreen recomposes on every playback frame.
+    val fanLayoutCache = remember { HashMap<String, Pair<List<Any>, List<GestureMath.Puck>>>() }
+    fun fanLayoutFor(orb: String, kids: List<FanKid>, left: Boolean): List<GestureMath.Puck> {
+        if (innerWDp <= 0f || innerHDp <= 0f) return emptyList()
+        val a = fanAnchorDp(orb, left)
+        val widths = kids.map { it.captionWidth(density.fontScale) }
+        val obstacles = fanObstacles()
+        val key: List<Any> = listOf(widths, a, innerWDp, innerHDp, left, obstacles.map { it.toList() })
+        fanLayoutCache[orb]?.let { (k, v) -> if (k == key) return v }
+        val laid = GestureMath.layoutFan(widths, left, a.x, a.y, innerWDp, innerHDp, obstacles)
+        fanLayoutCache[orb] = key to laid
+        return laid
+    }
+    // Footprints of every open fan: the ring dims (and won't take taps on) beads under them.
+    val fanShield: List<GestureMath.Puck> = fanSpecs
+        .filter { fans.isOpen(it.first) }
+        .flatMap { fanLayoutFor(it.first, it.second, it.third) }
+    val fanShieldRef = androidx.compose.runtime.rememberUpdatedState(fanShield)
 
     LaunchedEffect(Unit) {
         val saved = context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
@@ -457,7 +567,12 @@ fun StudioScreen(state: StudioState = viewModel()) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(palette.backdropBrush).testTag("glass_horizon_root")) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(palette.backdropBrush)
+            .drawBehind { drawHorizonHaze(palette) }
+            .testTag("glass_horizon_root"),
+    ) {
         // Top tabs + pill bar.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -523,6 +638,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     val dragStartPx = 10.dp.toPx()
                     val stretchStepPx = 22.dp.toPx()
                     val insetPx = 10.dp.toPx()
+                    val pxPerDp = 1.dp.toPx()
                     val innerW = (stageSize.width - 2 * insetPx).toInt().coerceAtLeast(0)
                     val innerH = (stageSize.height - 2 * insetPx).toInt().coerceAtLeast(0)
                     val innerSize = IntSize(innerW, innerH)
@@ -552,6 +668,12 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             val downPos = change.position - Offset(insetPx, insetPx)
                             val slots = currentSlots()
                             val slot = nearestIn(slots, downPos) ?: continue // not a slot: canvas gets the touch
+                            // Beads dimmed under an open fan are not live: a
+                            // miss between two fan kids must not jump frames.
+                            val shieldNow = fanShieldRef.value
+                            if (shieldNow.isNotEmpty() &&
+                                GestureMath.underFan(slot.x / pxPerDp, slot.y / pxPerDp, shieldNow)
+                            ) continue
                             change.consume()
                             state.setFrame(slot.index)
                             state.logEvent("frame -> ${slot.index + 1} (ring tap)")
@@ -719,6 +841,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         dragSource = ringDragSource,
                         dragHover = ringDragHover,
                         dragSpan = ringDragSpan,
+                        shield = fanShield,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -727,13 +850,21 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         Modifier.align(Alignment.CenterStart).offset(y = leftRailDy),
                         verticalArrangement = Arrangement.spacedBy(26.dp),
                     ) {
-                        OrbButton("TOOLS", expandedOrb == "TOOLS", palette, {
+                        OrbButton("TOOLS", fans.isOpen("TOOLS"), palette, {
                             state.logEvent("orb: TOOLS")
-                            expandedOrb = if (expandedOrb == "TOOLS") null else "TOOLS"
+                            fans = fans.toggle("TOOLS")
+                        }, pinned = fans.isPinned("TOOLS"), onLongClick = {
+                            fans = fans.togglePin("TOOLS")
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            state.logEvent("orb pin: TOOLS -> ${fans.isPinned("TOOLS")}")
                         }, onDiscPositioned = recordOrb("TOOLS"))
-                        OrbButton("LINE", expandedOrb == "LINE", palette, {
+                        OrbButton("LINE", fans.isOpen("LINE"), palette, {
                             state.logEvent("orb: LINE")
-                            expandedOrb = if (expandedOrb == "LINE") null else "LINE"
+                            fans = fans.toggle("LINE")
+                        }, pinned = fans.isPinned("LINE"), onLongClick = {
+                            fans = fans.togglePin("LINE")
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            state.logEvent("orb pin: LINE -> ${fans.isPinned("LINE")}")
                         }, onDiscPositioned = recordOrb("LINE"))
                     }
                     // Right orbs: COLOR, FX, ACTIONS, THEMES.
@@ -741,22 +872,38 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         Modifier.align(Alignment.CenterEnd).offset(y = rightRailDy),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        OrbButton("COLOR", expandedOrb == "COLOR", palette, {
+                        OrbButton("COLOR", fans.isOpen("COLOR"), palette, {
                             state.logEvent("orb: COLOR")
-                            if (expandedOrb == "COLOR") colorCustomOpen = false
-                            expandedOrb = if (expandedOrb == "COLOR") null else "COLOR"
+                            if (fans.isOpen("COLOR")) colorCustomOpen = false
+                            fans = fans.toggle("COLOR")
+                        }, pinned = fans.isPinned("COLOR"), onLongClick = {
+                            fans = fans.togglePin("COLOR")
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            state.logEvent("orb pin: COLOR -> ${fans.isPinned("COLOR")}")
                         }, onDiscPositioned = recordOrb("COLOR"))
-                        OrbButton("FX", expandedOrb == "FX", palette, {
+                        OrbButton("FX", fans.isOpen("FX"), palette, {
                             state.logEvent("orb: FX")
-                            expandedOrb = if (expandedOrb == "FX") null else "FX"
+                            fans = fans.toggle("FX")
+                        }, pinned = fans.isPinned("FX"), onLongClick = {
+                            fans = fans.togglePin("FX")
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            state.logEvent("orb pin: FX -> ${fans.isPinned("FX")}")
                         }, onDiscPositioned = recordOrb("FX"))
-                        OrbButton("ACTIONS", expandedOrb == "ACTIONS", palette, {
+                        OrbButton("ACTIONS", fans.isOpen("ACTIONS"), palette, {
                             state.logEvent("orb: ACTIONS")
-                            expandedOrb = if (expandedOrb == "ACTIONS") null else "ACTIONS"
+                            fans = fans.toggle("ACTIONS")
+                        }, pinned = fans.isPinned("ACTIONS"), onLongClick = {
+                            fans = fans.togglePin("ACTIONS")
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            state.logEvent("orb pin: ACTIONS -> ${fans.isPinned("ACTIONS")}")
                         }, onDiscPositioned = recordOrb("ACTIONS"))
-                        OrbButton("THEMES", expandedOrb == "THEMES", palette, {
+                        OrbButton("THEMES", fans.isOpen("THEMES"), palette, {
                             state.logEvent("orb: THEMES")
-                            expandedOrb = if (expandedOrb == "THEMES") null else "THEMES"
+                            fans = fans.toggle("THEMES")
+                        }, pinned = fans.isPinned("THEMES"), onLongClick = {
+                            fans = fans.togglePin("THEMES")
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            state.logEvent("orb pin: THEMES -> ${fans.isPinned("THEMES")}")
                         }, onDiscPositioned = recordOrb("THEMES"))
                     }
 
@@ -775,95 +922,22 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         onDragEnd = { saveRail("rail_right_dp", rightRailDy) },
                     )
 
-                    // Fans.
-                    if (expandedOrb == "TOOLS") {
+                    // Fans: kid lists + collision-aware layouts (the ring reads
+                    // the same layouts to dim the beads under an open fan).
+                    for (spec in fanSpecs) {
+                        val (orb, kids, left) = spec
                         OrbFan(
-                            kids = com.foggerz.core.model.DefaultBrushes.all.map { b ->
-                                FanKid(b.name, state.brush.id == b.id) {
-                                    state.selectBrush(b)
-                                    expandedOrb = null
-                                }
-                            } + listOf(
-                                FanKid("LIBRARY", false) { state.showBrushLibrary = true; expandedOrb = null },
-                                FanKid("PICK", state.eyedropperActive) {
-                                    state.eyedropperActive = !state.eyedropperActive
-                                    state.fillActive = false
-                                    canvasView?.eyedropperActive = state.eyedropperActive
-                                    canvasView?.fillActive = false
-                                    state.statusMessage = if (state.eyedropperActive) "Eyedropper: tap the canvas" else null
-                                    expandedOrb = null
-                                },
-                                FanKid("FILL", state.fillActive) {
-                                    state.fillActive = !state.fillActive
-                                    state.eyedropperActive = false
-                                    canvasView?.fillActive = state.fillActive
-                                    canvasView?.eyedropperActive = false
-                                    state.statusMessage = if (state.fillActive) "Fill: tap an area" else null
-                                    expandedOrb = null
-                                },
-                            ),
+                            kids = kids,
+                            pucks = fanLayoutFor(orb, kids, left),
                             palette = palette,
-                            side = FanSide.LEFT,
-                            anchorPx = orbAnchor("TOOLS"),
-                            onKidTap = { label -> state.logEvent("fan pick: $label") },
-                        )
-                    }
-                    if (expandedOrb == "LINE") {
-                        OrbFan(
-                            kids = listOf(
-                                FanKid("PEN", state.shapeMode == ShapeMode.FREE) { state.shapeMode = ShapeMode.FREE; expandedOrb = null },
-                                FanKid("LINE", state.shapeMode == ShapeMode.LINE) { state.shapeMode = ShapeMode.LINE; expandedOrb = null },
-                                FanKid("RECT", state.shapeMode == ShapeMode.RECT) { state.shapeMode = ShapeMode.RECT; expandedOrb = null },
-                                FanKid("OVAL", state.shapeMode == ShapeMode.ELLIPSE) { state.shapeMode = ShapeMode.ELLIPSE; expandedOrb = null },
-                            ),
-                            palette = palette,
-                            side = FanSide.LEFT,
-                            anchorPx = orbAnchor("LINE"),
-                            onKidTap = { label -> state.logEvent("fan pick: $label") },
-                        )
-                    }
-                    if (expandedOrb == "ACTIONS") {
-                        OrbFan(
-                            kids = listOf(
-                                FanKid("UNDO", false) { canvasView?.undo(); state.logEvent("undo"); expandedOrb = null },
-                                FanKid("REDO", false) { canvasView?.redo(); state.logEvent("redo"); expandedOrb = null },
-                                FanKid("REPORT .JSON", false) { reportJsonLauncher.launch("foggerz-report.json"); expandedOrb = null },
-                                FanKid("REPORT .MD", false) { reportMdLauncher.launch("foggerz-report.md"); expandedOrb = null },
-                                FanKid("OPEN", false) { onOpen(); expandedOrb = null },
-                                FanKid("SAVE", false) { onSave(); expandedOrb = null },
-                                FanKid("EXPORT", false) { showExportDialog = true; expandedOrb = null },
-                                FanKid("NEW", false) {
-                                    autosaveFile.delete()
-                                    lastAutosaved = null
-                                    state.replaceProject(StudioState.newProject())
-                                    canvasView?.resetForNewDocument()
-                                    expandedOrb = null
-                                },
-                                FanKid("FIT", false) { canvasView?.fitToScreen(); expandedOrb = null },
-                                FanKid("100%", false) { canvasView?.resetZoom(); expandedOrb = null },
-                            ),
-                            palette = palette,
-                            side = FanSide.RIGHT,
-                            anchorPx = orbAnchor("ACTIONS"),
-                            onKidTap = { label -> state.logEvent("fan pick: $label") },
-                        )
-                    }
-                    if (expandedOrb == "THEMES") {
-                        OrbFan(
-                            kids = listOf(
-                                FanKid("ROSE", state.glassTheme == GlassThemeKind.ROSE) { state.glassTheme = GlassThemeKind.ROSE; expandedOrb = null },
-                                FanKid("BLUE", state.glassTheme == GlassThemeKind.BLUE) { state.glassTheme = GlassThemeKind.BLUE; expandedOrb = null },
-                                FanKid("GRAPHITE", state.glassTheme == GlassThemeKind.GRAPHITE) { state.glassTheme = GlassThemeKind.GRAPHITE; expandedOrb = null },
-                            ),
-                            palette = palette,
-                            side = FanSide.RIGHT,
-                            anchorPx = orbAnchor("THEMES"),
+                            visible = fans.isOpen(orb),
+                            anchorDp = fanAnchorDp(orb, left),
                             onKidTap = { label -> state.logEvent("fan pick: $label") },
                         )
                     }
 
                     // Fan panels.
-                    if (expandedOrb == "COLOR") {
+                    if (fans.isOpen("COLOR")) {
                         if (colorCustomOpen) {
                             Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp).offset { colorOff }) {
                                 Column {
@@ -880,7 +954,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             }
                         }
                     }
-                    if (expandedOrb == "FX") {
+                    if (fans.isOpen("FX")) {
                         Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp).offset { fxOff }) {
                             Column {
                                 PanelGrip(palette, onDrag = { d -> fxOff += d }, onDragEnd = { savePanelOff("poff_fx", fxOff) })
@@ -956,13 +1030,32 @@ fun StudioScreen(state: StudioState = viewModel()) {
             PuckChip("GALLERY", false, palette, 3, { onOpen() })
             Spacer(Modifier.weight(1f))
             state.statusMessage?.let { msg ->
-                Text(msg, color = palette.rose, fontSize = 11.sp)
+                Text(
+                    msg,
+                    color = palette.midtone,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 280.dp).padding(end = 10.dp),
+                )
             }
-            Text(
-                "${state.currentFrame + 1} / ${state.scene.frameCount}",
-                color = palette.blush,
-                fontSize = 12.sp,
-            )
+            // Frame readout: the calm-state counter under the ring puck.
+            Box(
+                Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .background(palette.deepShadow.copy(alpha = 0.35f))
+                    .border(1.dp, palette.rimLight, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "${state.currentFrame + 1} / ${state.scene.frameCount}",
+                    color = palette.highlight,
+                    fontSize = 14.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    letterSpacing = 1.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
             Spacer(Modifier.weight(1f))
             PuckChip("LAYERS", layersOpen, palette, 4, { layersOpen = !layersOpen })
             PuckChip("FRAMES", showSheet, palette, 1, { showSheet = !showSheet })

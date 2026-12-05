@@ -195,6 +195,8 @@ fun RadialRing(
     dragSource: Int = -1,
     dragHover: Int = -1,
     dragSpan: Int = 0,
+    /** Footprints (dp) of open fan kids: beads under them dim so the fan reads cleanly. */
+    shield: List<GestureMath.Puck> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
@@ -243,7 +245,10 @@ fun RadialRing(
                 )
             }
         }
+        val dpPerPx = 1f / 1.dp.toPx()
         for (slot in visible) {
+            val dim = shield.isNotEmpty() && GestureMath.underFan(slot.x * dpPerPx, slot.y * dpPerPx, shield)
+            val beadAlpha = if (dim) 0.18f else 1f
             val isCurrent = slot.index == current
             val hasCel = celFrames.contains(slot.index)
             val radius = when {
@@ -256,12 +261,32 @@ fun RadialRing(
                 hasCel -> palette.rose.copy(alpha = 0.95f)
                 else -> palette.blush.copy(alpha = 0.38f)
             }
-            drawCircle(color = fill, radius = radius, center = Offset(slot.x, slot.y))
+            // Glass bead: a soft drop shade away from the light, the fill,
+            // then a specular glint from the upper left (poster light).
+            drawCircle(
+                color = palette.deepShadow.copy(alpha = 0.35f),
+                radius = radius + 1.5f,
+                center = Offset(slot.x + 1.2f, slot.y + 2f),
+                alpha = beadAlpha,
+            )
+            drawCircle(color = fill, radius = radius, center = Offset(slot.x, slot.y), alpha = beadAlpha)
+            drawCircle(
+                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    0f to androidx.compose.ui.graphics.Color.White.copy(alpha = if (isCurrent) 0.45f else 0.32f),
+                    1f to androidx.compose.ui.graphics.Color.Transparent,
+                    center = Offset(slot.x - radius * 0.35f, slot.y - radius * 0.4f),
+                    radius = radius * 0.8f,
+                ),
+                radius = radius,
+                center = Offset(slot.x, slot.y),
+                alpha = beadAlpha,
+            )
             if (!isCurrent && !hasCel) {
                 drawCircle(
                     color = palette.deepBg.copy(alpha = 0.45f),
                     radius = radius,
                     center = Offset(slot.x, slot.y),
+                    alpha = beadAlpha,
                     style = Stroke(width = 1.2f),
                 )
             }
@@ -270,6 +295,7 @@ fun RadialRing(
                     color = palette.blush,
                     radius = radius + 2.5f,
                     center = Offset(slot.x, slot.y),
+                    alpha = beadAlpha,
                     style = Stroke(width = 2f),
                 )
             }
@@ -279,11 +305,13 @@ fun RadialRing(
                     color = palette.deepBg.copy(alpha = 0.55f),
                     radius = radius,
                     center = Offset(slot.x, slot.y),
+                    alpha = beadAlpha,
                 )
                 drawCircle(
                     color = palette.blush,
                     radius = radius + 4f,
                     center = Offset(slot.x, slot.y),
+                    alpha = beadAlpha,
                     style = Stroke(width = 1.5f),
                 )
             }
@@ -292,6 +320,7 @@ fun RadialRing(
                     color = androidx.compose.ui.graphics.Color.White,
                     radius = radius + 5f,
                     center = Offset(slot.x, slot.y),
+                    alpha = beadAlpha,
                     style = Stroke(width = 2.5f),
                 )
             }
@@ -304,6 +333,7 @@ fun RadialRing(
             drawText(
                 layout,
                 topLeft = Offset(slot.x - layout.size.width / 2f, slot.y - layout.size.height / 2f),
+                alpha = beadAlpha,
             )
         }
     }

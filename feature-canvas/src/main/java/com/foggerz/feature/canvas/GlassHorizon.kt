@@ -29,6 +29,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -62,41 +77,141 @@ data class GlassPalette(
     val blush: Color,
     val violet: Color,
     val deepBg: Color,
+    /** God-ray haze tint (upper-left light source of the Glass Horizon poster). */
+    val haze: Color = rose,
 ) {
+    // Poster tokens ("The Glass Horizon", Steven 2026-12-04): the four-tone
+    // ramp every surface is lit from. Aliases onto the web tokens so the
+    // BLUE / GRAPHITE sets map through the same roles.
+    /** Shadows — Deep Magenta #880057 on ROSE. */
+    val shadow: Color get() = accentDeep
+    /** Midtones — Rose Quartz #F7CAC9 on ROSE (the web --rose token; the poster's garbled value reads ~#F7C8C5). */
+    val midtone: Color get() = rose
+    /** Highlights — Blush White #FFF0F3 on ROSE. */
+    val highlight: Color get() = blush
+    /** Deep shadow — Forbidden Deep Violet #1A001A on ROSE. */
+    val deepShadow: Color get() = deepBg
+
     val rim: Color get() = blush.copy(alpha = 0.6f)
-    val backdropBrush: Brush get() = Brush.verticalGradient(listOf(violet, accentDeep, deepBg))
+    /** Lit rim: bright where the upper-left light hits, falling to a faint edge. */
+    val rimLight: Brush
+        get() = Brush.linearGradient(
+            0f to highlight.copy(alpha = 0.95f),
+            0.35f to highlight.copy(alpha = 0.45f),
+            1f to midtone.copy(alpha = 0.18f),
+        )
+    val backdropBrush: Brush
+        get() = Brush.linearGradient(
+            0f to shadow,
+            0.45f to violet,
+            1f to deepShadow,
+            start = Offset.Zero,
+            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+        )
     val glassBrush: Brush
         get() = Brush.linearGradient(listOf(blush.copy(alpha = 0.20f), blush.copy(alpha = 0.08f)))
     val accentBrush: Brush get() = Brush.linearGradient(listOf(blush, accent))
 }
 
 val GlassPalettes: Map<GlassThemeKind, GlassPalette> = mapOf(
-    // The web default theme, verbatim tokens.
+    // The web default theme, verbatim tokens = the poster palette.
     GlassThemeKind.ROSE to GlassPalette(
         accent = Color(0xFFBB0037), accentDeep = Color(0xFF880057),
         rose = Color(0xFFF7CAC9), blush = Color(0xFFFFF0F3),
         violet = Color(0xFF2A001A), deepBg = Color(0xFF1A001A),
+        haze = Color(0xFFF7CAC9),
     ),
     GlassThemeKind.BLUE to GlassPalette(
         accent = Color(0xFF2E7CD6), accentDeep = Color(0xFF1D4E89),
         rose = Color(0xFFBFD9F2), blush = Color(0xFFEDF4FF),
         violet = Color(0xFF0A1A2A), deepBg = Color(0xFF060D18),
+        haze = Color(0xFFBFD9F2),
     ),
     GlassThemeKind.GRAPHITE to GlassPalette(
         accent = Color(0xFF8A8F98), accentDeep = Color(0xFF2C2E34),
         rose = Color(0xFFC9CCD4), blush = Color(0xFFF2F3F5),
         violet = Color(0xFF17181C), deepBg = Color(0xFF0B0B10),
+        haze = Color(0xFFE6E8EE),
     ),
 )
 
-/** The `#frameGlass` panel: rounded glass frame the canvas sits inside. */
+/**
+ * The poster's light: a soft haze bloom and a few god rays falling from the
+ * upper left across the backdrop. Drawn behind everything (backdrop only),
+ * so it never tints the paper.
+ */
+fun DrawScope.drawHorizonHaze(palette: GlassPalette) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    val origin = Offset(-0.06f * w, -0.10f * h)
+    val reach = maxOf(w, h) * 1.05f
+    drawRect(
+        Brush.radialGradient(
+            0f to palette.haze.copy(alpha = 0.34f),
+            0.35f to palette.haze.copy(alpha = 0.12f),
+            1f to Color.Transparent,
+            center = origin,
+            radius = reach,
+        ),
+    )
+    // God rays: thin wedges fanning down-right, each fading along its length.
+    val rays = listOf(18f to 3.2f, 29f to 2.2f, 41f to 4.0f, 55f to 2.6f, 68f to 1.8f)
+    for ((deg, spread) in rays) {
+        val a0 = Math.toRadians((deg - spread / 2).toDouble())
+        val a1 = Math.toRadians((deg + spread / 2).toDouble())
+        val path = Path().apply {
+            moveTo(origin.x, origin.y)
+            lineTo(origin.x + (reach * 1.4f * kotlin.math.cos(a0)).toFloat(), origin.y + (reach * 1.4f * kotlin.math.sin(a0)).toFloat())
+            lineTo(origin.x + (reach * 1.4f * kotlin.math.cos(a1)).toFloat(), origin.y + (reach * 1.4f * kotlin.math.sin(a1)).toFloat())
+            close()
+        }
+        drawPath(
+            path,
+            Brush.radialGradient(
+                0f to palette.haze.copy(alpha = 0.16f),
+                0.55f to palette.haze.copy(alpha = 0.05f),
+                1f to Color.Transparent,
+                center = origin,
+                radius = reach * 1.2f,
+            ),
+        )
+    }
+}
+
+/**
+ * The `#frameGlass` panel: rounded glass frame the canvas sits inside.
+ * Glass depth: a deep-shadow underlay so the frame reads as a slab, the
+ * glass gradient on top, an upper-left sheen, and a lit rim (bright where
+ * the poster's light hits, faint on the far edge).
+ */
 @Composable
 fun GlassPanel(palette: GlassPalette, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(30.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(30.dp))
+            .clip(shape)
+            .background(palette.deepShadow.copy(alpha = 0.22f))
             .background(palette.glassBrush)
-            .border(1.dp, palette.rim, RoundedCornerShape(30.dp))
+            .drawBehind {
+                // Upper-left sheen: the light source's reflection on the glass.
+                drawRect(
+                    Brush.radialGradient(
+                        0f to palette.highlight.copy(alpha = 0.16f),
+                        1f to Color.Transparent,
+                        center = Offset(size.width * 0.12f, 0f),
+                        radius = maxOf(size.width, size.height) * 0.55f,
+                    ),
+                )
+                // Inner bottom shade: depth on the side away from the light.
+                drawRect(
+                    Brush.verticalGradient(
+                        0.7f to Color.Transparent,
+                        1f to palette.deepShadow.copy(alpha = 0.18f),
+                    ),
+                )
+            }
+            .border(1.2.dp, palette.rimLight, shape)
             .padding(10.dp),
     ) {
         content()
@@ -141,8 +256,11 @@ fun GlassCard(palette: GlassPalette, modifier: Modifier = Modifier, content: @Co
 
 /**
  * An edge orb: a glass circle with a label beneath, as on the InkFrame rails.
- * Tapping fires [onClick]; the caller layers the orb's fan over the stage.
+ * Tapping fires [onClick]; long-press fires [onLongClick] (pin its fan).
+ * A pinned orb wears a second white ring. The caller layers the orb's fan
+ * over the stage.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OrbButton(
     label: String,
@@ -150,10 +268,12 @@ fun OrbButton(
     palette: GlassPalette,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    pinned: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onDiscPositioned: (LayoutCoordinates) -> Unit = {},
 ) {
     Column(
-        modifier = modifier.claimTouches().clickable(onClick = onClick),
+        modifier = modifier.claimTouches().combinedClickable(onClick = onClick, onLongClick = onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -163,107 +283,203 @@ fun OrbButton(
                 // constant that assumed a label height and rail spacing).
                 .onGloballyPositioned(onDiscPositioned)
                 .clip(CircleShape)
+                .background(palette.deepShadow.copy(alpha = 0.30f))
                 .background(if (selected) palette.accentBrush else palette.glassBrush)
-                .border(1.dp, palette.rim, CircleShape),
+                .drawBehind {
+                    // Specular highlight from the upper-left light.
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to palette.highlight.copy(alpha = if (selected) 0.55f else 0.35f),
+                            1f to Color.Transparent,
+                            center = Offset(size.width * 0.32f, size.height * 0.26f),
+                            radius = size.minDimension * 0.5f,
+                        ),
+                    )
+                }
+                .border(if (pinned) 2.5.dp else 1.2.dp, if (pinned) Color.White else Color.Transparent, CircleShape)
+                .border(1.2.dp, palette.rimLight, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(10.dp)
+                    .size(if (selected) 12.dp else 9.dp)
                     .clip(CircleShape)
                     .background(if (selected) Color.White else palette.rim),
             )
         }
         Text(
             text = label,
-            color = palette.blush,
-            fontSize = 9.sp,
-            modifier = Modifier.padding(top = 3.dp),
+            color = if (selected) Color.White else palette.highlight,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(top = 4.dp),
         )
     }
 }
 
-/** One kid in an orb fan. */
-data class FanKid(val label: String, val selected: Boolean = false, val onClick: () -> Unit)
+/**
+ * One kid in an orb fan. [swatch], when set, draws the disc as a quartered
+ * colour disc (THEMES) and moves the label to a caption.
+ */
+data class FanKid(
+    val label: String,
+    val selected: Boolean = false,
+    val swatch: List<Color>? = null,
+    val onClick: () -> Unit,
+)
+
+/** Caption width for layout: null when the label fits inside the disc. */
+fun FanKid.captionWidth(fontScale: Float = 1f): Float? =
+    GestureMath.captionWidth(label, forceCaption = swatch != null, fontScale = fontScale)
 
 enum class FanSide { LEFT, RIGHT }
 
 /**
- * A radial fan of kid pucks arcing away from an edge orb. LEFT fans open
- * rightward, RIGHT fans open leftward; kids spread over a 124° arc.
- * [anchorPx] is the orb disc's measured centre in this fan's (= the stage
- * content's) coordinates; geometry is [GestureMath.fanPucks], which clamps
- * the fan inside the stage. Each kid's disc AND caption are one tap target
- * (see [GestureMath.kidHitRect]) and claim their touches, so a pick can
- * never fall through to the ring or the canvas.
+ * A radial fan of kid pucks arcing away from an edge orb. Geometry comes
+ * from [GestureMath.layoutFan] (computed by the caller so the ring can dim
+ * the beads under it): collision-aware rings, 10 sp captions, clear of
+ * the other orbs and the stage edges. Each kid's disc AND caption are one
+ * tap target and claim their touches, so a pick can never fall through.
+ *
+ * Open/close is a spring: kids fly out from the orb with a short stagger
+ * and fold back into it. [visible] drives it; while closing the kids are
+ * drawn but no longer take touches.
  */
 @Composable
 fun OrbFan(
     kids: List<FanKid>,
+    pucks: List<GestureMath.Puck>,
     palette: GlassPalette,
-    side: FanSide,
-    anchorPx: Offset?,
+    visible: Boolean,
+    anchorDp: Offset,
     onKidTap: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    if (kids.isEmpty()) return
-    // Puck fans in Steven's Glass Horizon form: colour discs on two
-    // concentric arcs (5 inner, 8 outer — Fibonacci counts), fills cycling
-    // the concept colour selector: deep magenta, rose quartz, shadow
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(visible) {
+        progress.animateTo(
+            if (visible) 1f else 0f,
+            if (visible) spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)
+            else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+        )
+    }
+    if (kids.isEmpty() || (!visible && progress.value <= 0.001f)) return
+    // Puck fans in Steven's Glass Horizon form: colour discs whose fills
+    // cycle the concept colour selector: deep magenta, rose quartz, shadow
     // magenta, blush white, forbidden deep violet (palette tokens, so the
     // blue/graphite themes recolour too).
     val puckColors = listOf(
         palette.accentDeep, palette.rose, palette.accent, palette.blush, palette.violet,
     )
-    val density = LocalDensity.current
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val stageW = maxWidth.value
-        val stageH = maxHeight.value
-        val left = side == FanSide.LEFT
-        val anchorDp = anchorPx?.let { with(density) { Offset(it.x.toDp().value, it.y.toDp().value) } }
-            ?: Offset(if (left) 27f else stageW - 27f, stageH / 2f)
-        val pucks = GestureMath.fanPucks(kids.size, left, anchorDp.x, anchorDp.y, stageW, stageH)
+    Box(modifier = modifier.fillMaxSize()) {
+        // Faint guide arcs from the orb through each ring (the web build's
+        // dotted radiating arcs, as one quiet line per ring).
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val rings = pucks.groupBy { it.ring }
+            for ((_, rp) in rings) {
+                val r = rp.first().let { kotlin.math.hypot(it.cx - anchorDp.x, it.cy - anchorDp.y) }.dp.toPx() * progress.value
+                if (r <= 0f) continue
+                drawCircle(
+                    palette.highlight.copy(alpha = 0.10f * progress.value),
+                    radius = r,
+                    center = Offset(anchorDp.x.dp.toPx(), anchorDp.y.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = 1.dp.toPx(),
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 6.dp.toPx())),
+                    ),
+                )
+            }
+        }
+        val n = pucks.size.coerceAtLeast(1)
         for (p in pucks) {
-            val kid = kids[p.index]
-            val colorIndex = if (p.index < 5) p.index else 2 + (p.index - 5)
-            val fill = puckColors[colorIndex % puckColors.size]
+            val kid = kids.getOrNull(p.index) ?: continue
+            val fill = puckColors[p.index % puckColors.size]
             val lightPuck = fill == palette.rose || fill == palette.blush
+            // Stagger: later kids trail slightly behind the spring.
+            val lag = 0.35f * p.index / n
+            val t = ((progress.value - lag) / (1f - lag)).coerceIn(0f, 1.2f)
+            val dx = (p.cx - anchorDp.x) * (t - 1f)
+            val dy = (p.cy - anchorDp.y) * (t - 1f)
             val hit = GestureMath.kidHitRect(p)
             Column(
                 modifier = Modifier
                     .offset(x = hit[0].dp, y = hit[1].dp)
                     .width((hit[2] - hit[0]).dp)
-                    .claimTouches()
-                    .clickable { onKidTap(kid.label); kid.onClick() },
+                    .graphicsLayer {
+                        translationX = dx.dp.toPx()
+                        translationY = dy.dp.toPx()
+                        val sc = (0.4f + 0.6f * t).coerceAtMost(1.05f)
+                        scaleX = sc; scaleY = sc
+                        alpha = t.coerceIn(0f, 1f)
+                    }
+                    .then(
+                        if (visible) Modifier.claimTouches().clickable { onKidTap(kid.label); kid.onClick() }
+                        else Modifier,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                val sw = kid.swatch
                 Box(
                     modifier = Modifier
                         .size(p.diameter.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (kid.selected) palette.accentBrush
-                            else Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.72f))),
+                        .then(
+                            if (sw != null) Modifier.drawBehind {
+                                // Quartered theme disc.
+                                for (q in 0 until 4) {
+                                    drawArc(sw[q % sw.size], startAngle = -90f + q * 90f, sweepAngle = 90f, useCenter = true)
+                                }
+                            } else Modifier.background(
+                                if (kid.selected) palette.accentBrush
+                                else Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.78f))),
+                            ),
                         )
-                        .border(1.5.dp, palette.rim, CircleShape),
+                        .drawBehind {
+                            drawCircle(
+                                Brush.radialGradient(
+                                    0f to Color.White.copy(alpha = 0.28f),
+                                    1f to Color.Transparent,
+                                    center = Offset(size.width * 0.32f, size.height * 0.26f),
+                                    radius = size.minDimension * 0.45f,
+                                ),
+                            )
+                        }
+                        .border(
+                            if (kid.selected) 2.5.dp else 1.2.dp,
+                            if (kid.selected) Color.White else palette.rim,
+                            CircleShape,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (kid.label.length <= 4) {
+                    if (!p.caption) {
                         Text(
                             text = kid.label,
-                            color = if (lightPuck && !kid.selected) palette.deepBg else Color.White,
-                            fontSize = 9.sp,
+                            color = if (lightPuck && !kid.selected) palette.deepShadow else Color.White,
+                            fontSize = GestureMath.CAPTION_SP.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
-                if (kid.label.length > 4) {
+                if (p.caption) {
                     Text(
                         text = kid.label,
-                        color = palette.blush,
-                        fontSize = 8.sp,
+                        color = if (kid.selected) Color.White else palette.highlight,
+                        fontSize = GestureMath.CAPTION_SP.sp,
+                        fontWeight = if (kid.selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            // Legible over bright paper: a deep-shadow pill behind the caption.
+                            .background(palette.deepShadow.copy(alpha = 0.55f))
+                            .padding(horizontal = 4.dp),
                     )
                 }
             }
@@ -325,6 +541,16 @@ fun PuckChip(
                 .size(38.dp)
                 .clip(CircleShape)
                 .background(Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.72f))))
+                .drawBehind {
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to Color.White.copy(alpha = 0.30f),
+                            1f to Color.Transparent,
+                            center = Offset(size.width * 0.32f, size.height * 0.26f),
+                            radius = size.minDimension * 0.45f,
+                        ),
+                    )
+                }
                 .border(
                     if (selected) 2.5.dp else 1.5.dp,
                     if (selected) Color.White else palette.rim,
@@ -333,9 +559,13 @@ fun PuckChip(
         )
         Text(
             text = label,
-            color = if (selected) Color.White else palette.blush,
-            fontSize = 8.sp,
+            color = if (selected) Color.White else palette.highlight,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            letterSpacing = 0.6.sp,
             maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(top = 3.dp),
         )
     }
 }

@@ -94,3 +94,31 @@ UI language.
 3. Orb rails (collapsed) → fans for COLOR (wheels + opacity/size), TOOLS, ACTIONS.
 4. THEMES token sets + persistence; lens cursor overlay following the brush.
 5. Brush Lab / Engine V2 surface (after the Brush Engine V2 logic port, P4).
+
+## Glass polish pass (2026-12-04, branch grok/foggerz-glass-polish)
+
+Refinement of the shell above, in place. No new UI language.
+
+- **Poster tokens** ("The Glass Horizon" poster): `GlassPalette.shadow` = Deep Magenta
+  #880057, `midtone` = Rose Quartz #F7CAC9 (the existing --rose token; the poster's
+  garbled value reads ~#F7C8C5), `highlight` = Blush White #FFF0F3, `deepShadow` =
+  Forbidden Deep Violet #1A001A. They alias the web tokens, so BLUE/GRAPHITE map
+  through the same roles. `haze` tints the backdrop light; `rimLight` is the lit
+  rim gradient (bright upper-left, faint far edge).
+- **Backdrop**: diagonal shadow → violet → deep-shadow gradient plus a haze bloom
+  and five soft god rays from the upper left (`drawHorizonHaze`). Never tints paper.
+- **Glass depth**: frame glass gets a deep underlay, upper-left sheen, lower shade
+  and the lit rim; orbs, pucks and ring beads get a specular glint and drop shade.
+- **Fans** (`GestureMath.layoutFan`, `FanStack`):
+  - one fan open at a time by default; long-press an orb to PIN its fan (white
+    second ring on the orb); pinned fans survive other orbs and kid picks;
+  - collision-aware rings: each kid is a footprint (disc + caption); kids pack
+    along the arc in order, top → bottom, centred on the orb, spilling to a second
+    ring (more only if needed); nothing touches another kid, an orb, a rail grip
+    or the 8 dp stage margin;
+  - captions ≥ 10 sp on a deep-shadow pill; ≤ 4-char labels sit inside the disc;
+  - spring open/close with a short stagger; dotted guide arc per ring;
+  - THEMES kids are quartered swatch discs of each theme;
+  - ring beads under an open fan dim to 18 % and ignore taps.
+- **Pressure** (`PressureModel`): measured pressure when the channel is live;
+  speed-shaped pressure with taper-in when the device reports a flat value.
