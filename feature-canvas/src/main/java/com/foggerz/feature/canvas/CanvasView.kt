@@ -443,23 +443,45 @@ class CanvasView(
 
     private fun toCanvas(vx: Float, vy: Float): Vec2 = viewport.viewToCanvas(Vec2(vx, vy))
 
+    /** Stroke pressure shaping (live vs flat channel); see PressureModel. */
+    private val pressureModel = PressureModel()
+
+    /** Last pressure fed to the brush (0..1), for diagnostics. */
+    var lastPressure: Float = 0f
+        private set
+
+    /** True when the current/last stroke used measured (not synthesised) pressure. */
+    val pressureIsLive: Boolean get() = pressureModel.live
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         // NOTE: strokeConfig() is resolved lazily, only in the branches
         // that actually paint (draw / shape commit / fill). Resolving it
         // for every touch minted a phantom cel on eyedropper taps, pinch
         // navigation, and cancelled shape drags (audit W2).
-        fun sample(idx: Int, hist: Int = -1): InputSample {
-            val x: Float; val y: Float; val p: Float
+        // Raw samples go through [pressureModel]: measured pressure when
+        // the channel is live, speed-shaped pressure when it is flat (see
+        // PressureModel). Historical samples carry their OWN timestamps
+        // (they used to all get the batch's eventTime, so dt was 0 and
+        // stroke timing/velocity collapsed for every coalesced sample).
+        fun sample(idx: Int, hist: Int = -1, first: Boolean = false): InputSample {
+            val x: Float; val y: Float; val p: Float; val t: Long
             if (hist >= 0) {
                 x = event.getHistoricalX(idx, hist)
                 y = event.getHistoricalY(idx, hist)
-                p = event.getHistoricalPressure(idx, hist).coerceIn(0f, 1f)
+                p = event.getHistoricalPressure(idx, hist)
+                t = event.getHistoricalEventTime(hist)
             } else {
                 x = event.getX(idx); y = event.getY(idx)
-                p = event.getPressure(idx).coerceIn(0f, 1f)
+                p = event.getPressure(idx)
+                t = event.eventTime
             }
-            val pressure = if (p <= 0f) 0.5f else p
+            val pressure = if (first) {
+                pressureModel.begin(event.getToolType(idx), x, y, p, t)
+            } else {
+                pressureModel.next(x, y, p, t)
+            }
+            lastPressure = pressure
             val raw = toCanvas(x, y)
             val pt = if (canvasShape == CanvasShape.CIRCLE) {
                 val c = CanvasShapeGeometry.clampPoint(
@@ -470,7 +492,7 @@ class CanvasView(
             } else {
                 raw
             }
-            return InputSample(pt, pressure, event.eventTime)
+            return InputSample(pt, pressure, t)
         }
 
         when (event.actionMasked) {
@@ -491,7 +513,7 @@ class CanvasView(
                     else -> {
                         mode = Mode.DRAW
                         val cfg = strokeConfig()
-                        engine.beginStroke(cfg.targetSurfaceId, cfg.brush, cfg.color, sample(0))
+                        engine.beginStroke(cfg.targetSurfaceId, cfg.brush, cfg.color, sample(0, first = true))
                         invalidate()
                     }
                 }
