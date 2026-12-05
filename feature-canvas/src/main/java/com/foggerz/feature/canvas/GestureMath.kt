@@ -150,27 +150,161 @@ object GestureMath {
 
     // ---- Orb fans -----------------------------------------------------------
 
-    /** One fan puck, all values in dp, measured from the stage's top-left. */
-    data class Puck(val cx: Float, val cy: Float, val diameter: Float, val index: Int)
+    /**
+     * One fan puck, all values in dp, measured from the stage's top-left.
+     * [width] is the kid's footprint width (disc or caption, whichever is
+     * wider); [caption] says whether a caption line sits under the disc.
+     */
+    data class Puck(
+        val cx: Float,
+        val cy: Float,
+        val diameter: Float,
+        val index: Int,
+        val width: Float = maxOf(diameter, 60f),
+        val caption: Boolean = true,
+        val ring: Int = 0,
+    ) {
+        val left: Float get() = cx - width / 2f
+        val right: Float get() = cx + width / 2f
+        val top: Float get() = cy - diameter / 2f
+        val bottom: Float get() = cy + diameter / 2f + if (caption) CAPTION_DP else 0f
+    }
 
-    const val INNER_RADIUS = 98f
-    const val OUTER_RADIUS = 156f
+    /** First ring radius from the orb centre (orb disc 54 dp + clearance). */
+    const val INNER_RADIUS = 100f
     const val INNER_PUCK = 46f
     const val OUTER_PUCK = 50f
-    const val INNER_COUNT = 5
-    private const val SPREAD_DEG = 124.0
-    /** Room under each puck for its caption (8 sp label). */
-    const val CAPTION_DP = 14f
+    /** Minimum caption size: device verdicts flagged the old 8 sp captions as unreadable. */
+    const val CAPTION_SP = 10f
+    /** Room under each puck for its caption (10 sp label + 2 dp lead). */
+    const val CAPTION_DP = 16f
+    /** Clear air between two kid footprints, and between a kid and the stage edge. */
+    const val KID_GAP = 6f
+    const val EDGE_MARGIN = 8f
+    private const val MAX_RINGS = 5
+    private const val MAX_SPREAD_DEG = 168
+    /** Labels this short fit inside a disc; longer ones become captions. */
+    const val INLINE_LABEL_MAX = 4
+
+    /** Caption width estimate in dp for a 10 sp uppercase-ish label (null = drawn inside the disc). */
+    fun captionWidth(label: String, forceCaption: Boolean = false, fontScale: Float = 1f): Float? =
+        if (!forceCaption && label.length <= INLINE_LABEL_MAX) null
+        else label.length * CAPTION_SP * 0.72f * fontScale.coerceAtLeast(1f) + 12f
+
+    /** Axis-aligned rect overlap with [gap] of clear air required. */
+    fun overlaps(a: FloatArray, b: FloatArray, gap: Float = 0f): Boolean =
+        a[0] < b[2] + gap && b[0] < a[2] + gap && a[1] < b[3] + gap && b[1] < a[3] + gap
+
+    fun rectOf(p: Puck): FloatArray = floatArrayOf(p.left, p.top, p.right, p.bottom)
 
     /**
-     * Fan geometry: [count] pucks on two concentric arcs (5 inner, the rest
-     * outer — Fibonacci counts), spread over 124°, opening away from the
-     * orb's edge ([leftSide] = opens rightward). [anchorX]/[anchorY] is the
-     * orb disc's MEASURED centre. The anchor is clamped vertically so the
-     * whole fan (pucks + captions) stays inside the stage: a fan opened from
-     * a rail slid near the top/bottom, or on a short stage (sheet strip
-     * open, portrait), used to spill past the glass panel's rounded clip —
-     * pucks drawn off-stage are invisible AND untappable.
+     * Collision-aware fan layout. Each kid is a footprint (disc + optional
+     * caption). Kids fill concentric rings around the orb, opening away
+     * from the orb's edge ([leftSide] = opens rightward); a ring takes as
+     * many kids as fit without any two footprints touching, growing out
+     * from level with the orb (0°, then ±1°, ±2°…) so the arc stays centred
+     * on the orb, and the rest spill onto the next ring (two rings when
+     * crowded, more only if needed). A position is rejected when the
+     * footprint would touch another kid, any [obstacles] (the other orbs,
+     * rail grips — rects in dp), or the stage margin. Kids are then dealt
+     * out in reading order: inner ring top→bottom, then the next ring.
+     *
+     * Replaces the fixed 124° two-arc fan whose 8 sp captions overlapped
+     * and whose outer pucks sat on top of the neighbouring orbs.
+     */
+    fun layoutFan(
+        captionWidths: List<Float?>,
+        leftSide: Boolean,
+        anchorX: Float,
+        anchorY: Float,
+        stageW: Float,
+        stageH: Float,
+        obstacles: List<FloatArray> = emptyList(),
+    ): List<Puck> {
+        val count = captionWidths.size
+        if (count <= 0) return emptyList()
+        val dir = if (leftSide) 1.0 else -1.0
+        val half = MAX_SPREAD_DEG / 2.0
+        val placed = ArrayList<Puck>()
+
+        fun puckAt(k: Int, deg: Double, radius: Float, diameter: Float, ring: Int): Puck {
+            val cw = captionWidths[k]
+            val rad = Math.toRadians(deg)
+            return Puck(
+                cx = (anchorX + radius * cos(rad) * dir).toFloat(),
+                cy = (anchorY + radius * sin(rad)).toFloat(),
+                diameter = diameter, index = k, width = maxOf(diameter, cw ?: 0f), caption = cw != null, ring = ring,
+            )
+        }
+        fun clearOfWorld(p: Puck): Boolean {
+            val r = rectOf(p)
+            if (r[0] < EDGE_MARGIN || r[2] > stageW - EDGE_MARGIN) return false
+            if (r[1] < EDGE_MARGIN || r[3] > stageH - EDGE_MARGIN) return false
+            if (placed.any { overlaps(rectOf(it), r, KID_GAP) }) return false
+            return obstacles.none { overlaps(it, r, KID_GAP) }
+        }
+
+        var next = 0
+        var ring = 0
+        var radius = INNER_RADIUS
+        while (next < count && ring < MAX_RINGS) {
+            val diameter = if (ring == 0) INNER_PUCK else OUTER_PUCK
+            // 1. Pack the ring: walking the arc top → bottom from a start
+            //    angle, each kid (in order) takes the first angle (1° steps)
+            //    where its footprint clears its ring neighbours, earlier
+            //    rings, the orbs and the margin.
+            fun pack(startDeg: Double, limit: Int): List<Pair<Puck, Double>> {
+                val out = ArrayList<Pair<Puck, Double>>()
+                var deg = startDeg
+                while (out.size < limit && next + out.size < count && deg <= half) {
+                    val p = puckAt(next + out.size, deg, radius, diameter, ring)
+                    val r = rectOf(p)
+                    if (clearOfWorld(p) && out.none { overlaps(rectOf(it.first), r, KID_GAP) }) out += p to deg
+                    deg += 1.0
+                }
+                return out
+            }
+            val full = pack(-half, Int.MAX_VALUE)
+            if (full.isEmpty()) { ring++; radius += OUTER_PUCK + CAPTION_DP + KID_GAP + 8f; continue }
+            // 2. Centre the arc on the orb: among start angles that still fit
+            //    the same number of kids, take the one whose first and last
+            //    kid sit most symmetrically about level.
+            var chosenPairs: List<Pair<Puck, Double>> = full
+            var bestBalance = kotlin.math.abs(full.first().second + full.last().second)
+            var start = -half + 2.0
+            while (start <= 0.0 && bestBalance > 1.0) {
+                val trial = pack(start, full.size)
+                if (trial.size < full.size) break
+                val bal = kotlin.math.abs(trial.first().second + trial.last().second)
+                if (bal < bestBalance) { bestBalance = bal; chosenPairs = trial }
+                start += 2.0
+            }
+            val chosen = chosenPairs.map { it.first }
+            placed += chosen
+            next += chosen.size
+            // 3. Next ring clears this one radially for both a stacked
+            //    footprint (height) and a side-by-side one (caption width).
+            val widest = chosen.maxOf { it.width }
+            radius += maxOf(OUTER_PUCK + CAPTION_DP + KID_GAP + 8f, widest + KID_GAP)
+            ring++
+        }
+        // Anything that still did not fit (absurdly small stage) is stacked
+        // on the last ring level with the orb rather than dropped: a control
+        // that exists must stay reachable.
+        while (next < count) {
+            val p = puckAt(next, 0.0, radius, OUTER_PUCK, ring)
+            placed += p.copy(
+                cx = p.cx.coerceIn(OUTER_PUCK / 2f, maxOf(OUTER_PUCK / 2f, stageW - OUTER_PUCK / 2f)),
+                cy = p.cy.coerceIn(OUTER_PUCK / 2f, maxOf(OUTER_PUCK / 2f, stageH - OUTER_PUCK / 2f - CAPTION_DP)),
+            )
+            next++
+        }
+        return placed.sortedBy { it.index }
+    }
+
+    /**
+     * Legacy count-only entry point (captions assumed under every disc).
+     * Kept for callers that only know how many kids a fan has.
      */
     fun fanPucks(
         count: Int,
@@ -179,32 +313,23 @@ object GestureMath {
         anchorY: Float,
         stageW: Float,
         stageH: Float,
-    ): List<Puck> {
-        if (count <= 0) return emptyList()
-        val outerUsed = count > INNER_COUNT
-        val reach = if (outerUsed) OUTER_RADIUS else INNER_RADIUS
-        val puckR = (if (outerUsed) OUTER_PUCK else INNER_PUCK) / 2f
-        val halfSpan = (reach * sin(Math.toRadians(SPREAD_DEG / 2))).toFloat()
-        val topNeed = halfSpan + puckR
-        val bottomNeed = halfSpan + puckR + CAPTION_DP
-        val ay = if (stageH >= topNeed + bottomNeed) anchorY.coerceIn(topNeed, stageH - bottomNeed) else stageH / 2f
-        val dir = if (leftSide) 1.0 else -1.0
-        return List(count) { i ->
-            val inner = i < INNER_COUNT
-            val radius = if (inner) INNER_RADIUS else OUTER_RADIUS
-            val puck = if (inner) INNER_PUCK else OUTER_PUCK
-            val j = if (inner) i else i - INNER_COUNT
-            val arcCount = if (inner) minOf(count, INNER_COUNT) else count - INNER_COUNT
-            val frac = if (arcCount == 1) 0.5 else j.toDouble() / (arcCount - 1)
-            val rad = Math.toRadians(-SPREAD_DEG / 2 + frac * SPREAD_DEG)
-            Puck(
-                cx = (anchorX + radius * cos(rad) * dir).toFloat().coerceIn(puck / 2f, (stageW - puck / 2f).coerceAtLeast(puck / 2f)),
-                cy = (ay + radius * sin(rad)).toFloat(),
-                diameter = puck,
-                index = i,
-            )
-        }
+    ): List<Puck> = layoutFan(List(count) { 60f }, leftSide, anchorX, anchorY, stageW, stageH)
+
+    /** Footprint rect of an orb on a rail (disc + caption), dp, for fan obstacle checks. */
+    fun orbRect(cx: Float, cy: Float): FloatArray = floatArrayOf(cx - 30f, cy - 27f, cx + 30f, cy + 27f + 16f)
+
+    /** Bounding rect of a laid-out fan, or null for an empty fan. */
+    fun fanBounds(pucks: List<Puck>): FloatArray? {
+        if (pucks.isEmpty()) return null
+        return floatArrayOf(
+            pucks.minOf { it.left }, pucks.minOf { it.top },
+            pucks.maxOf { it.right }, pucks.maxOf { it.bottom },
+        )
     }
+
+    /** True when a ring bead at ([x],[y]) sits under any kid footprint (padded by [pad]). */
+    fun underFan(x: Float, y: Float, pucks: List<Puck>, pad: Float = 10f): Boolean =
+        pucks.any { x >= it.left - pad && x <= it.right + pad && y >= it.top - pad && y <= it.bottom + pad }
 
     /**
      * The tappable area of one fan kid: the disc AND its caption. The old
@@ -212,11 +337,7 @@ object GestureMath {
      * (drawn under its blank disc) fell through to the ring or the canvas —
      * a stray dot or a frame jump instead of a brush pick.
      */
-    fun kidHitRect(p: Puck): FloatArray {
-        val r = p.diameter / 2f
-        val half = maxOf(r, 30f) // captions can be wider than the disc
-        return floatArrayOf(p.cx - half, p.cy - r, p.cx + half, p.cy + r + CAPTION_DP)
-    }
+    fun kidHitRect(p: Puck): FloatArray = rectOf(p)
 
     fun hits(rect: FloatArray, x: Float, y: Float): Boolean =
         x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]
