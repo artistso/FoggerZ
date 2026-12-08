@@ -63,7 +63,7 @@ fun SheetStrip(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "FRAMES · drag blocks · drag edge = hold · drag name = reorder",
-                    color = palette.blush.copy(alpha = 0.55f), fontSize = 9.sp,
+                    color = palette.blush.copy(alpha = 0.82f), fontSize = 10.sp, letterSpacing = 0.4.sp,
                 )
             }
             Column(Modifier.horizontalScroll(scroll)) {
