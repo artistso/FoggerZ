@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -242,12 +245,16 @@ fun GlassCard(palette: GlassPalette, modifier: Modifier = Modifier, content: @Co
     Box(
         modifier = modifier
             .claimTouches()
+            // Depth: a soft drop shadow lifts the card off the stage glass.
+            .shadow(16.dp, RoundedCornerShape(18.dp), ambientColor = palette.deepBg, spotColor = palette.deepBg)
             .clip(RoundedCornerShape(18.dp))
             // Deep backing first: at glass-only alpha the panel text washes
             // out over the bright canvas (Steven, run #13: FX panel unreadable).
-            .background(palette.deepBg.copy(alpha = 0.88f))
-            .background(Brush.linearGradient(listOf(palette.blush.copy(alpha = 0.28f), palette.blush.copy(alpha = 0.14f))))
-            .border(1.dp, palette.rim, RoundedCornerShape(18.dp))
+            // 0.94 (was 0.88): the paper's checker no longer greys half the card.
+            .background(palette.deepBg.copy(alpha = 0.94f))
+            .background(Brush.verticalGradient(listOf(palette.blush.copy(alpha = 0.24f), palette.blush.copy(alpha = 0.08f))))
+            // Top-lit rim: brighter along the top edge, like the orbs.
+            .border(1.dp, palette.rimLight, RoundedCornerShape(18.dp))
             .padding(12.dp),
     ) {
         content()
@@ -271,14 +278,20 @@ fun OrbButton(
     pinned: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onDiscPositioned: (LayoutCoordinates) -> Unit = {},
+    /** Smaller disc for short stages; the touch target stays >= 48 dp. */
+    compact: Boolean = false,
 ) {
     Column(
-        modifier = modifier.claimTouches().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = modifier
+            .claimTouches()
+            .widthIn(min = 56.dp)
+            .heightIn(min = 48.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
+                .size(if (compact) 42.dp else 54.dp)
                 // The fan anchors on this MEASURED disc centre (not on a
                 // constant that assumed a label height and rail spacing).
                 .onGloballyPositioned(onDiscPositioned)
@@ -315,7 +328,7 @@ fun OrbButton(
             letterSpacing = 0.8.sp,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = if (compact) 1.dp else 4.dp),
         )
     }
 }
@@ -417,7 +430,9 @@ fun OrbFan(
                     }
                     .then(
                         if (visible) Modifier.claimTouches().clickable { onKidTap(kid.label); kid.onClick() }
-                        else Modifier,
+                        // Closing (fold-back) kids still own their touches so a
+                        // tap on a fading kid never paints on the canvas.
+                        else Modifier.claimTouches(),
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -498,17 +513,27 @@ fun GlassChip(
 ) {
     Box(
         modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) palette.accentBrush else palette.glassBrush)
             .border(1.dp, palette.rim, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
         Text(
             text = label,
             color = if (selected) Color.White else palette.blush,
             fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false,
         )
+      }
     }
 }
 
@@ -533,7 +558,10 @@ fun PuckChip(
     )
     val fill = fills[((index % fills.size) + fills.size) % fills.size]
     Column(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -611,10 +639,13 @@ fun PanelGrip(
     onDrag: (IntOffset) -> Unit,
     onDragEnd: () -> Unit,
 ) {
+    // A centred 120x48 dp handle. It used to be fillMaxWidth(), which
+    // stretched the panel's Column across the whole stage: every panel
+    // snapped to the left edge (ignoring its TopEnd/BottomEnd anchor) and an
+    // invisible full-width strip ate canvas and ring taps.
     Box(
         Modifier
-            .fillMaxWidth()
-            .height(20.dp)
+            .size(width = 120.dp, height = 48.dp)
             .claimTouches()
             .pointerInput(Unit) {
                 detectDragGestures(
@@ -629,9 +660,9 @@ fun PanelGrip(
         Box(
             Modifier
                 .align(Alignment.Center)
-                .size(48.dp, 6.dp)
+                .size(56.dp, 6.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(palette.accent.copy(alpha = 0.55f)),
+                .background(palette.accent.copy(alpha = 0.70f)),
         )
     }
 }
@@ -648,12 +679,10 @@ fun RailGrip(
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
+    // 48 dp touch target around a 30 dp visual puck.
     Box(
         modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(palette.deepBg.copy(alpha = 0.85f))
-            .border(1.5.dp, palette.accent.copy(alpha = 0.8f), CircleShape)
+            .size(48.dp)
             .claimTouches()
             .pointerInput(Unit) {
                 detectDragGestures(
@@ -664,8 +693,15 @@ fun RailGrip(
                     onDrag(dragAmount.y)
                 }
             },
+        contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(palette.deepBg.copy(alpha = 0.85f))
+                .border(1.5.dp, palette.accent.copy(alpha = 0.8f), CircleShape),
+        ) {
             val cx = size.width / 2f
             val cy = size.height / 2f
             val r = 1.6.dp.toPx()

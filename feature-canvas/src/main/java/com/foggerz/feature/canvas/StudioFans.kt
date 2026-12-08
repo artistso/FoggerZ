@@ -1,6 +1,8 @@
 package com.foggerz.feature.canvas
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +12,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foggerz.core.model.OnionSkinStudio
@@ -269,10 +274,18 @@ fun LightSphereControl(state: StudioState, palette: GlassPalette) {
  * presets through the documented bridge.
  */
 @Composable
-fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
+fun FxPanel(
+    state: StudioState,
+    palette: GlassPalette,
+    maxHeight: Dp = 556.dp,
+    onChanged: () -> Unit,
+) {
     val skin = state.onionSkin
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 556.dp)) {
-        Column {
+    // Fixed 556 dp overflowed short landscape stages (Moto G Stylus: 432 dp
+    // tall), clipping the LIGHT SPHERE and BAKE controls. Cap to the stage
+    // and scroll inside.
+    GlassCard(palette, Modifier.size(width = 264.dp, height = minOf(556.dp, maxHeight))) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ONION SKIN", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 GlassChip(if (skin.enabled) "ON" else "OFF", skin.enabled, palette, {
@@ -293,7 +306,10 @@ fun FxPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
                 onChanged()
             }, format = { "${(it * 100).roundToInt()}%" })
             Text("PRESETS", color = palette.rose, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
                 OnionSkinStudio.PRESETS.forEach { preset ->
                     GlassChip(preset.label, false, palette, {
                         state.onionSkin = OnionSkinStudio.applyPreset(OnionSkinStudio.DEFAULTS, preset.id).toPlannerSettings()
@@ -400,11 +416,11 @@ fun BrushItemCard(
 
 /** The Brush Lab panel: live editors for the active brush's parameters. */
 @Composable
-fun BrushLabPanel(state: StudioState, palette: GlassPalette) {
+fun BrushLabPanel(state: StudioState, palette: GlassPalette, maxHeight: Dp = 492.dp) {
     val b = state.brush
     var itemView by remember { mutableStateOf("CARDS") }
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 492.dp)) {
-        Column {
+    GlassCard(palette, Modifier.size(width = 264.dp, height = minOf(492.dp, maxHeight))) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("BRUSH LAB · ${b.name}", color = palette.blush, fontSize = 12.sp)
             // The current brush as a live item: sliders below rewrite its stats.
             BrushItemCard(b, true, palette) {}
@@ -485,7 +501,12 @@ fun BrushLabPanel(state: StudioState, palette: GlassPalette) {
 
 /** The TIMING panel: FPS, radial hold patterns, and the playback range. */
 @Composable
-fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
+fun TimingPanel(
+    state: StudioState,
+    palette: GlassPalette,
+    maxHeight: Dp = 566.dp,
+    onChanged: () -> Unit,
+) {
     var selectedRecipeId by remember { mutableStateOf<String?>(null) }
     var morphAId by remember { mutableStateOf<String?>(null) }
     var morphBId by remember { mutableStateOf<String?>(null) }
@@ -496,7 +517,7 @@ fun TimingPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit
     val selected = recipes.firstOrNull { it.id == selectedRecipeId } ?: recipes.firstOrNull()
     val morphA = recipes.firstOrNull { it.id == morphAId } ?: selected
     val morphB = recipes.firstOrNull { it.id == morphBId } ?: recipes.getOrNull(1) ?: selected
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 566.dp)) {
+    GlassCard(palette, Modifier.size(width = 264.dp, height = minOf(566.dp, maxHeight))) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("FPS", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -770,14 +791,28 @@ fun ColorPuckSpiral(
     val colors = (listOf(state.color.toComposeColor()) + concept + recents)
         .distinct()
         .take(12)
-    Box(Modifier.size(320.dp), contentAlignment = Alignment.Center) {
+    // A frosted glass disc sized to the spiral: the swatches read on any
+    // paper, and the disc shows exactly which area the fan claims.
+    val spiralR = 40.0 + 27.0 * kotlin.math.sqrt(colors.size.coerceAtLeast(1).toDouble()) + 23.0 + 12.0
+    val discSize = (2 * spiralR).dp
+    Box(
+        Modifier
+            .size(discSize)
+            .claimTouches()
+            .shadow(14.dp, CircleShape, ambientColor = palette.deepBg, spotColor = palette.deepBg)
+            .clip(CircleShape)
+            .background(palette.deepBg.copy(alpha = 0.78f))
+            .background(Brush.verticalGradient(listOf(palette.blush.copy(alpha = 0.16f), Color.Transparent)))
+            .border(1.dp, palette.rimLight, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
         // Centre: CUSTOM puck (glass) -> precise panel.
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.clickable(onClick = onCustom),
+            modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clickable(onClick = onCustom),
         ) {
             ConceptDonutIcon(Modifier.size(44.dp))
-            Text("CUSTOM", color = palette.blush, fontSize = 8.sp)
+            Text("CUSTOM", color = palette.blush, fontSize = 9.sp, letterSpacing = 0.6.sp)
         }
         colors.forEachIndexed { i, c ->
             val angle = Math.toRadians(i * 137.508)
@@ -817,8 +852,9 @@ fun ColorPuckSpiral(
 /** The LAYERS panel: the scene's layer stack with the real layer operations. */
 @Composable
 fun LayersPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit) {
-    GlassCard(palette, Modifier.size(width = 264.dp, height = 300.dp)) {
-        Column {
+    // Wraps its content (was a fixed 300 dp, mostly empty with one layer).
+    GlassCard(palette, Modifier.width(264.dp).heightIn(max = 300.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("LAYERS", color = palette.blush, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 GlassChip("+ ADD", false, palette, { state.addLayer(); onChanged() })

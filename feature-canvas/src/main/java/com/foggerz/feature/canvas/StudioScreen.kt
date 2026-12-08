@@ -127,7 +127,15 @@ import kotlinx.coroutines.delay
  * Horizon shell replaces it. Engine/state wiring is unchanged.
  */
 @Composable
-fun StudioScreen(state: StudioState = viewModel()) {
+fun StudioScreen(
+    state: StudioState = viewModel(),
+    /**
+     * Screenshot/preview seam (Roborazzi, JVM): opens fans/panels up front so
+     * a render can show each orb's fan without synthetic taps. Production
+     * callers leave it at the default (everything closed).
+     */
+    initialUi: StudioUiSeed = StudioUiSeed(),
+) {
     var canvasView by remember { mutableStateOf<CanvasView?>(null) }
     val context = LocalContext.current
     val resolver = context.contentResolver
@@ -322,8 +330,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
 
     val palette = GlassPalettes.getValue(state.glassTheme)
-    var fans by remember { mutableStateOf(FanStack()) }
-    var showSheet by remember { mutableStateOf(false) }
+    var fans by remember { mutableStateOf(initialUi.fans) }
+    var showSheet by remember { mutableStateOf(initialUi.showSheet) }
     // Radial-ring cel drag state (move / exposure stretch previews).
     var ringDragSource by remember { mutableStateOf(-1) }
     var ringDragHover by remember { mutableStateOf(-1) }
@@ -331,11 +339,19 @@ fun StudioScreen(state: StudioState = viewModel()) {
     var brushLabOpen by remember { mutableStateOf(false) }
     var timingOpen by remember { mutableStateOf(false) }
     var deckOpen by remember { mutableStateOf(false) }
-    var layersOpen by remember { mutableStateOf(false) }
+    var layersOpen by remember { mutableStateOf(initialUi.layersOpen) }
     var allRings by remember { mutableStateOf(false) }
     var statementOpen by remember { mutableStateOf(false) }
     var colorCustomOpen by remember { mutableStateOf(false) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    val compactBars = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 500
+    // Short stages (phones in landscape, e.g. Moto G Stylus: ~300 dp) get
+    // compact rails so all four right-rail orbs fit without clipping.
+    val compactRails = stageSize.height > 0 &&
+        with(LocalDensity.current) { stageSize.height.toDp() } < 420.dp
+    // Grip (48) + 4 compact orbs (~55 each) + gaps + panel insets ≈ 300 dp.
+    val foldRightRail = stageSize.height > 0 &&
+        with(LocalDensity.current) { stageSize.height.toDp() } < 300.dp
     // Movable UI (Steven, 2026-12-03): floating panels drag by a grip
     // strip (offsets in px, persisted); the orb rails slide vertically
     // via a grip puck (offsets in dp, persisted). The stage hit handler
@@ -360,7 +376,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
         if (orbCentresRoot[label] != centre) orbCentresRoot[label] = centre
     }
     fun clampRail(dy: Dp): Dp {
-        val maxDy = maxOf(40.dp, with(density) { (stageSize.height / 2).toDp() } - 170.dp)
+        val maxDy = maxOf(24.dp, with(density) { (stageSize.height / 2).toDp() } - 170.dp)
         return dy.coerceIn(-maxDy, maxDy)
     }
     fun savePanelOff(key: String, off: IntOffset) {
@@ -457,10 +473,16 @@ fun StudioScreen(state: StudioState = viewModel()) {
                 with(density) { rects += GestureMath.orbRect(a.x.toDp().value, a.y.toDp().value) }
             }
         }
-        // Rail grips (30 dp pucks, 12 dp in from the edge, 180 dp above rail centre).
-        val gy = innerHDp / 2f - 180f
-        rects += floatArrayOf(12f, gy + leftRailDy.value - 15f, 42f, gy + leftRailDy.value + 15f)
-        rects += floatArrayOf(innerWDp - 42f, gy + rightRailDy.value - 15f, innerWDp - 12f, gy + rightRailDy.value + 15f)
+        // Rail grips (48 dp touch pucks at the top of each rail), measured.
+        for (grip in listOf("GRIP_L", "GRIP_R")) {
+            orbAnchor(grip)?.let { a ->
+                with(density) {
+                    val x = a.x.toDp().value
+                    val y = a.y.toDp().value
+                    rects += floatArrayOf(x - 24f, y - 24f, x + 24f, y + 24f)
+                }
+            }
+        }
         return rects
     }
     // Layouts are memoised per orb on their inputs: the packing search is
@@ -482,6 +504,15 @@ fun StudioScreen(state: StudioState = viewModel()) {
         .filter { fans.isOpen(it.first) }
         .flatMap { fanLayoutFor(it.first, it.second, it.third) }
     val fanShieldRef = androidx.compose.runtime.rememberUpdatedState(fanShield)
+    // One hull rect (dp) per OPEN fan, spanning its orb and all its kids, so
+    // the gaps between kids belong to the fan too (device report #1).
+    val fanHulls: List<FloatArray> = fanSpecs
+        .filter { fans.isOpen(it.first) }
+        .mapNotNull { spec ->
+            val laid = fanLayoutFor(spec.first, spec.second, spec.third)
+            GestureMath.fanHull(laid, fanAnchorDp(spec.first, spec.third), pad = 8f)
+        }
+    val fanHullsRef = androidx.compose.runtime.rememberUpdatedState(fanHulls)
 
     LaunchedEffect(Unit) {
         val saved = context.getSharedPreferences("foggerz", android.content.Context.MODE_PRIVATE)
@@ -575,7 +606,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
     ) {
         // Top tabs + pill bar.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (compactBars) 2.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -632,6 +663,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     val marginPx = 40.dp.toPx()
                     val hugPx = 16.dp.toPx()
                     val gapPx = 30.dp.toPx()
+                    val sidePx = RING_SIDE_INSET_DP.dp.toPx()
                     // Grab zone around a slot (was 26.dp) and the travel that
                     // turns a press into a drag (was 14.dp): forgiving on a tablet.
                     val hitRadius = 30.dp.toPx()
@@ -644,7 +676,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     val innerSize = IntSize(innerW, innerH)
                     val square = state.canvasShape == CanvasShape.SQUARE
                     fun currentSlots(): List<RingSlot> {
-                        val plan = ringPlanFor(innerSize, state.scene.frameCount, marginPx, hugPx, gapPx, state.canvasShape)
+                        val plan = ringPlanFor(
+                            innerSize, state.scene.frameCount, marginPx, hugPx, gapPx, state.canvasShape, sidePx,
+                            state.project.canvas.widthPx.toFloat() / state.project.canvas.heightPx.coerceAtLeast(1),
+                        )
                         return visibleSlots(plan, allRings, focusRingOf(plan, state.currentFrame))
                     }
                     fun nearestIn(slots: List<RingSlot>, pos: Offset, radius: Float = hitRadius): RingSlot? {
@@ -667,16 +702,27 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             if (!change.changedToDown()) continue
                             val downPos = change.position - Offset(insetPx, insetPx)
                             val slots = currentSlots()
+                            val hullsPre = fanHullsRef.value
+                            if (hullsPre.any { GestureMath.hits(it, downPos.x / pxPerDp, downPos.y / pxPerDp) }) {
+                                // Inside an open fan's hull (kid or gap): chrome owns it.
+                                change.consume()
+                                continue
+                            }
                             val slot = nearestIn(slots, downPos) ?: continue // not a slot: canvas gets the touch
-                            // Beads dimmed under an open fan are not live: a
-                            // miss between two fan kids must not jump frames.
-                            val shieldNow = fanShieldRef.value
-                            if (shieldNow.isNotEmpty() &&
-                                GestureMath.underFan(slot.x / pxPerDp, slot.y / pxPerDp, shieldNow)
-                            ) continue
+                            // An open fan owns the touches inside its hull: a
+                            // miss between two fan kids must neither jump
+                            // frames nor paint. Consume the down; if the view
+                            // already began a wet stroke (it sees DOWN in the
+                            // Initial pass), the Final pass turns into
+                            // ACTION_CANCEL and CanvasView discards it.
+                            val hullsNow = fanHullsRef.value
+                            if (hullsNow.any { GestureMath.hits(it, slot.x / pxPerDp, slot.y / pxPerDp) }) {
+                                change.consume()
+                                continue
+                            }
                             change.consume()
                             state.setFrame(slot.index)
-                            state.logEvent("frame -> ${slot.index + 1} (ring tap)")
+                            state.logEvent(state.frameLog("ring tap"))
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             canvasView?.requestRender()
                             // A press on a slot where a cel STARTS can drag
@@ -754,7 +800,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                                             nearestIn(slots, pos)?.let {
                                                 if (it.index != state.currentFrame) {
                                                     state.setFrame(it.index)
-                                                    state.logEvent("frame -> ${it.index + 1} (ring scrub)")
+                                                    state.logEvent(state.frameLog("ring scrub"))
                                                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                                     canvasView?.requestRender()
                                                 }
@@ -831,7 +877,9 @@ fun StudioScreen(state: StudioState = viewModel()) {
                             view.shapeMode = state.shapeMode
                             view.canvasShape = state.canvasShape
                         },
-                        modifier = Modifier.fillMaxSize().padding(40.dp),
+                        // Horizontal padding = ring zone + rail lane, so the
+                        // paper, the ring and the orb rails never overlap.
+                        modifier = Modifier.fillMaxSize().padding(horizontal = (40f + RING_SIDE_INSET_DP).dp, vertical = 40.dp),
                     )
                     RadialRing(
                         state = state,
@@ -846,81 +894,106 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     )
 
                     // Left orbs: TOOLS (upper), LINE (lower).
+                    // The rail grip rides at the top of its own column, so it
+                    // follows the rail and can never end up off-stage (the
+                    // old fixed -180 dp offset put it outside short stages).
                     Column(
                         Modifier.align(Alignment.CenterStart).offset(y = leftRailDy),
-                        verticalArrangement = Arrangement.spacedBy(26.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compactRails) 4.dp else 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        RailGrip(
+                            palette,
+                            Modifier.onGloballyPositioned(recordOrb("GRIP_L")),
+                            onDrag = { dyPx -> leftRailDy = clampRail(leftRailDy + with(density) { dyPx.toDp() }) },
+                            onDragEnd = { saveRail("rail_left_dp", leftRailDy) },
+                        )
                         OrbButton("TOOLS", fans.isOpen("TOOLS"), palette, {
-                            state.logEvent("orb: TOOLS")
+                            state.logEvent("orb: TOOLS -> " + if (fans.isOpen("TOOLS")) "closed" else "opened")
                             fans = fans.toggle("TOOLS")
                         }, pinned = fans.isPinned("TOOLS"), onLongClick = {
                             fans = fans.togglePin("TOOLS")
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             state.logEvent("orb pin: TOOLS -> ${fans.isPinned("TOOLS")}")
-                        }, onDiscPositioned = recordOrb("TOOLS"))
+                        }, onDiscPositioned = recordOrb("TOOLS"), compact = compactRails)
                         OrbButton("LINE", fans.isOpen("LINE"), palette, {
-                            state.logEvent("orb: LINE")
+                            state.logEvent("orb: LINE -> " + if (fans.isOpen("LINE")) "closed" else "opened")
                             fans = fans.toggle("LINE")
                         }, pinned = fans.isPinned("LINE"), onLongClick = {
                             fans = fans.togglePin("LINE")
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             state.logEvent("orb pin: LINE -> ${fans.isPinned("LINE")}")
-                        }, onDiscPositioned = recordOrb("LINE"))
+                        }, onDiscPositioned = recordOrb("LINE"), compact = compactRails)
                     }
-                    // Right orbs: COLOR, FX, ACTIONS, THEMES.
+                    // Right orbs: COLOR, FX, ACTIONS, THEMES. On very short
+                    // stages (phone landscape with the FRAMES sheet open) the
+                    // four orbs fold into a 2x2 block instead of clipping.
                     Column(
                         Modifier.align(Alignment.CenterEnd).offset(y = rightRailDy),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compactRails) 2.dp else 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        OrbButton("COLOR", fans.isOpen("COLOR"), palette, {
-                            state.logEvent("orb: COLOR")
-                            if (fans.isOpen("COLOR")) colorCustomOpen = false
-                            fans = fans.toggle("COLOR")
-                        }, pinned = fans.isPinned("COLOR"), onLongClick = {
-                            fans = fans.togglePin("COLOR")
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            state.logEvent("orb pin: COLOR -> ${fans.isPinned("COLOR")}")
-                        }, onDiscPositioned = recordOrb("COLOR"))
-                        OrbButton("FX", fans.isOpen("FX"), palette, {
-                            state.logEvent("orb: FX")
-                            fans = fans.toggle("FX")
-                        }, pinned = fans.isPinned("FX"), onLongClick = {
-                            fans = fans.togglePin("FX")
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            state.logEvent("orb pin: FX -> ${fans.isPinned("FX")}")
-                        }, onDiscPositioned = recordOrb("FX"))
-                        OrbButton("ACTIONS", fans.isOpen("ACTIONS"), palette, {
-                            state.logEvent("orb: ACTIONS")
-                            fans = fans.toggle("ACTIONS")
-                        }, pinned = fans.isPinned("ACTIONS"), onLongClick = {
-                            fans = fans.togglePin("ACTIONS")
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            state.logEvent("orb pin: ACTIONS -> ${fans.isPinned("ACTIONS")}")
-                        }, onDiscPositioned = recordOrb("ACTIONS"))
-                        OrbButton("THEMES", fans.isOpen("THEMES"), palette, {
-                            state.logEvent("orb: THEMES")
-                            fans = fans.toggle("THEMES")
-                        }, pinned = fans.isPinned("THEMES"), onLongClick = {
-                            fans = fans.togglePin("THEMES")
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            state.logEvent("orb pin: THEMES -> ${fans.isPinned("THEMES")}")
-                        }, onDiscPositioned = recordOrb("THEMES"))
+                        RailGrip(
+                            palette,
+                            Modifier.onGloballyPositioned(recordOrb("GRIP_R")),
+                            onDrag = { dyPx -> rightRailDy = clampRail(rightRailDy + with(density) { dyPx.toDp() }) },
+                            onDragEnd = { saveRail("rail_right_dp", rightRailDy) },
+                        )
+                        @Composable
+                        fun rightOrbs(names: List<String>) {
+                            for (n in names) when (n) {
+                                "COLOR" -> {
+                                OrbButton("COLOR", fans.isOpen("COLOR"), palette, {
+                                    state.logEvent("orb: COLOR -> " + if (fans.isOpen("COLOR")) "closed" else "opened")
+                                    if (fans.isOpen("COLOR")) colorCustomOpen = false
+                                    fans = fans.toggle("COLOR")
+                                }, pinned = fans.isPinned("COLOR"), onLongClick = {
+                                    fans = fans.togglePin("COLOR")
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    state.logEvent("orb pin: COLOR -> ${fans.isPinned("COLOR")}")
+                                }, onDiscPositioned = recordOrb("COLOR"), compact = compactRails)
+                                }
+                                "FX" -> {
+                                OrbButton("FX", fans.isOpen("FX"), palette, {
+                                    state.logEvent("orb: FX -> " + if (fans.isOpen("FX")) "closed" else "opened")
+                                    fans = fans.toggle("FX")
+                                }, pinned = fans.isPinned("FX"), onLongClick = {
+                                    fans = fans.togglePin("FX")
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    state.logEvent("orb pin: FX -> ${fans.isPinned("FX")}")
+                                }, onDiscPositioned = recordOrb("FX"), compact = compactRails)
+                                }
+                                "ACTIONS" -> {
+                                OrbButton("ACTIONS", fans.isOpen("ACTIONS"), palette, {
+                                    state.logEvent("orb: ACTIONS -> " + if (fans.isOpen("ACTIONS")) "closed" else "opened")
+                                    fans = fans.toggle("ACTIONS")
+                                }, pinned = fans.isPinned("ACTIONS"), onLongClick = {
+                                    fans = fans.togglePin("ACTIONS")
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    state.logEvent("orb pin: ACTIONS -> ${fans.isPinned("ACTIONS")}")
+                                }, onDiscPositioned = recordOrb("ACTIONS"), compact = compactRails)
+                                }
+                                "THEMES" -> {
+                                OrbButton("THEMES", fans.isOpen("THEMES"), palette, {
+                                    state.logEvent("orb: THEMES -> " + if (fans.isOpen("THEMES")) "closed" else "opened")
+                                    fans = fans.toggle("THEMES")
+                                }, pinned = fans.isPinned("THEMES"), onLongClick = {
+                                    fans = fans.togglePin("THEMES")
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    state.logEvent("orb pin: THEMES -> ${fans.isPinned("THEMES")}")
+                                }, onDiscPositioned = recordOrb("THEMES"), compact = compactRails)
+                                }
+                            }
+                        }
+                        if (foldRightRail) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { rightOrbs(listOf("ACTIONS", "THEMES")) }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { rightOrbs(listOf("COLOR", "FX")) }
+                            }
+                        } else {
+                            rightOrbs(listOf("COLOR", "FX", "ACTIONS", "THEMES"))
+                        }
                     }
-
-                    // Rail grips: drag to slide each orb rail vertically.
-                    // Fans and hit zones follow via the same rail offsets.
-                    RailGrip(
-                        palette,
-                        Modifier.align(Alignment.CenterStart).offset(x = 12.dp, y = leftRailDy - 180.dp),
-                        onDrag = { dyPx -> leftRailDy = clampRail(leftRailDy + with(density) { dyPx.toDp() }) },
-                        onDragEnd = { saveRail("rail_left_dp", leftRailDy) },
-                    )
-                    RailGrip(
-                        palette,
-                        Modifier.align(Alignment.CenterEnd).offset(x = (-12).dp, y = rightRailDy - 180.dp),
-                        onDrag = { dyPx -> rightRailDy = clampRail(rightRailDy + with(density) { dyPx.toDp() }) },
-                        onDragEnd = { saveRail("rail_right_dp", rightRailDy) },
-                    )
 
                     // Fans: kid lists + collision-aware layouts (the ring reads
                     // the same layouts to dim the beads under an open fan).
@@ -939,8 +1012,8 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     // Fan panels.
                     if (fans.isOpen("COLOR")) {
                         if (colorCustomOpen) {
-                            Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp).offset { colorOff }) {
-                                Column {
+                            Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 4.dp).offset { colorOff }) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     PanelGrip(palette, onDrag = { d -> colorOff += d }, onDragEnd = { savePanelOff("poff_color", colorOff) })
                                     ColorPanel(state, palette) { canvasView?.requestRender() }
                                 }
@@ -955,10 +1028,10 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         }
                     }
                     if (fans.isOpen("FX")) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 8.dp).offset { fxOff }) {
-                            Column {
+                        Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 4.dp).offset { fxOff }) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 PanelGrip(palette, onDrag = { d -> fxOff += d }, onDragEnd = { savePanelOff("poff_fx", fxOff) })
-                                FxPanel(state, palette) {
+                                FxPanel(state, palette, maxHeight = with(density) { stageSize.height.toDp() } - 68.dp) {
                                     canvasView?.setShowChecker(state.showChecker)
                                     canvasView?.requestRender()
                                 }
@@ -966,24 +1039,24 @@ fun StudioScreen(state: StudioState = viewModel()) {
                         }
                     }
                     if (brushLabOpen) {
-                        Box(Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp).offset { brushOff }) {
-                            Column {
+                        Box(Modifier.align(Alignment.TopStart).padding(start = 64.dp, top = 4.dp).offset { brushOff }) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 PanelGrip(palette, onDrag = { d -> brushOff += d }, onDragEnd = { savePanelOff("poff_brush", brushOff) })
-                                BrushLabPanel(state, palette)
+                                BrushLabPanel(state, palette, maxHeight = with(density) { stageSize.height.toDp() } - 68.dp)
                             }
                         }
                     }
                     if (timingOpen) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(end = 8.dp, top = 8.dp).offset { timingOff }) {
-                            Column {
+                        Box(Modifier.align(Alignment.TopEnd).padding(end = 64.dp, top = 4.dp).offset { timingOff }) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 PanelGrip(palette, onDrag = { d -> timingOff += d }, onDragEnd = { savePanelOff("poff_timing", timingOff) })
-                                TimingPanel(state, palette) { canvasView?.requestRender() }
+                                TimingPanel(state, palette, maxHeight = with(density) { stageSize.height.toDp() } - 68.dp) { canvasView?.requestRender() }
                             }
                         }
                     }
                     if (layersOpen) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp).offset { layersOff }) {
-                            Column {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 64.dp, bottom = 8.dp).offset { layersOff }) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 PanelGrip(palette, onDrag = { d -> layersOff += d }, onDragEnd = { savePanelOff("poff_layers", layersOff) })
                                 LayersPanel(state, palette) { canvasView?.requestRender() }
                             }
@@ -991,7 +1064,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
                     }
                     if (statementOpen) {
                         Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).offset { stmtOff }) {
-                            Column {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 PanelGrip(palette, onDrag = { d -> stmtOff += d }, onDragEnd = { savePanelOff("poff_stmt", stmtOff) })
                                 CreatorStatementPanel(palette) { statementOpen = false }
                             }
@@ -1022,7 +1095,7 @@ fun StudioScreen(state: StudioState = viewModel()) {
 
         // Bottom bar.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (compactBars) 2.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

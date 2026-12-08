@@ -86,6 +86,14 @@ fun planRingSlots(
  *  the stage-level touch handler in StudioScreen (the ring itself must NOT
  *  carry pointer input: a full-size pointerInput overlay starves the
  *  AndroidView canvas beneath it of touches). */
+/**
+ * Extra horizontal inset (dp) of the ring and the canvas view on each side:
+ * the orb rails live in this lane, so ring beads never sit under an orb
+ * (screenshot review, device report #1: beads 6-8 / 18-20 hid behind the
+ * rail orbs and stole their near-miss taps).
+ */
+const val RING_SIDE_INSET_DP = 60f
+
 fun ringPlanFor(
     sizePx: IntSize,
     frameCount: Int,
@@ -93,12 +101,20 @@ fun ringPlanFor(
     hugPx: Float,
     gapPx: Float,
     shape: CanvasShape = CanvasShape.CIRCLE,
+    sideInsetPx: Float = 0f,
+    /** Paper width/height. When > 0 the ring hugs the fitted paper, not the view box. */
+    paperAspect: Float = 0f,
 ): List<RingSlot> {
     if (sizePx.width == 0) return emptyList()
     val cx = sizePx.width / 2f
     val cy = sizePx.height / 2f
-    val baseRx = sizePx.width / 2f - marginPx + hugPx
-    val baseRy = sizePx.height / 2f - marginPx + hugPx
+    var halfW = (sizePx.width / 2f - marginPx - sideInsetPx).coerceAtLeast(1f)
+    var halfH = (sizePx.height / 2f - marginPx).coerceAtLeast(1f)
+    if (paperAspect > 0f) {
+        if (halfW / halfH > paperAspect) halfW = halfH * paperAspect else halfH = halfW / paperAspect
+    }
+    val baseRx = halfW + hugPx
+    val baseRy = halfH + hugPx
     return if (shape == CanvasShape.SQUARE) {
         planSquareRingSlots(frameCount, cx, cy, baseRx, baseRy, ringGap = gapPx, minimumArc = gapPx)
     } else {
@@ -211,8 +227,10 @@ fun RadialRing(
     val marginPx = with(density) { 40.dp.toPx() }
     val hugPx = with(density) { 16.dp.toPx() }
     val gapPx = with(density) { 30.dp.toPx() }
-    val plan = remember(sizePx, frameCount, marginPx, shape) {
-        ringPlanFor(sizePx, frameCount, marginPx, hugPx, gapPx, shape)
+    val sidePx = with(density) { RING_SIDE_INSET_DP.dp.toPx() }
+    val aspect = state.project.canvas.widthPx.toFloat() / state.project.canvas.heightPx.coerceAtLeast(1)
+    val plan = remember(sizePx, frameCount, marginPx, shape, sidePx, aspect) {
+        ringPlanFor(sizePx, frameCount, marginPx, hugPx, gapPx, shape, sidePx, aspect)
     }
     val focusRing = focusRingOf(plan, current)
     val visible = remember(plan, allRings, focusRing) {
