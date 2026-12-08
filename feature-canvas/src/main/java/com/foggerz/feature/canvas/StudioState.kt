@@ -215,8 +215,14 @@ class StudioState : ViewModel() {
             shift += a.after - a.before
         }
         if (sc != scene) {
+            val before = scene.frameCount
             val rebuilt = sc
             updateScene { rebuilt }
+            // Re-timing changes the scene length: say so, so later frame
+            // numbers in the log read against the right total.
+            if (scene.frameCount != before) {
+                logEvent("timeline: $before -> ${scene.frameCount} frames (${pattern.label})")
+            }
         }
     }
     /** Tool-modifier toggles surfaced by the modifier rail. */
@@ -297,8 +303,10 @@ class StudioState : ViewModel() {
                 "stroke: ${stats.dabCount} dabs, rect ${stats.dirtyW}x${stats.dirtyH}" +
                     " @ ${stats.dirtyX},${stats.dirtyY}, texture non-transparent" +
                     " ${stats.beforeNonTransparent} -> ${stats.afterNonTransparent}" +
-                    " (of ${stats.sampledPixels} sampled), flattened composite" +
-                    " non-transparent ${stats.flattenNonTransparent} | ${stats.probeDetail}",
+                    " (of ${stats.sampledPixels} sampled in the dirty rect, stride 4)," +
+                    " flattened composite non-transparent ${stats.flattenNonTransparent}" +
+                    " (whole canvas, stride 16; ≈${stats.flattenNonTransparent * 16} px)" +
+                    " | ${stats.probeDetail}",
             )
         }
     }
@@ -337,6 +345,7 @@ class StudioState : ViewModel() {
         val events = sessionLog.joinToString(", ") { "\"${it.jsonEsc()}\"" }
         return "{\n" +
             "  \"app\": \"FoggerZ\",\n" +
+            "  \"build\": {" + BuildInfo.current.jsonFields() + "},\n" +
             "  \"frame\": ${currentFrame + 1}, \"frames\": ${scene.frameCount}, \"fps\": ${project.canvas.fps},\n" +
             "  \"canvas\": {\"width\": ${project.canvas.widthPx}, \"height\": ${project.canvas.heightPx}, \"shape\": \"${canvasShape.name}\", \"lightAzimuth\": ${lightAzimuth.roundToInt()}, \"lightElevation\": ${lightElevation.roundToInt()}},\n" +
             "  \"layers\": ${scene.layers.size}, \"celsActiveLayer\": ${activeLayer.cels.size},\n" +
@@ -355,7 +364,9 @@ class StudioState : ViewModel() {
                 "texture non-transparent ${probe.beforeNonTransparent} -> ${probe.afterNonTransparent} " +
                 "(of ${probe.sampledPixels} sampled), flattened composite non-transparent ${probe.flattenNonTransparent}"
         val events = sessionLog.joinToString("\n") { "- $it" }
+        val b = BuildInfo.current
         return "# FoggerZ session report\n\n" +
+            "- Build ${b.versionName} (${b.versionCode}) · ${b.gitSha} · ${b.branch} · ${b.buildType}\n" +
             "- Frame ${currentFrame + 1}/${scene.frameCount} · ${project.canvas.fps} fps\n" +
             "- Canvas ${project.canvas.widthPx}x${project.canvas.heightPx} · shape ${canvasShape.name}\n" +
             "- Layers ${scene.layers.size} · cels on active layer ${activeLayer.cels.size}\n" +
@@ -461,6 +472,16 @@ class StudioState : ViewModel() {
     fun setFrame(frame: Int) {
         currentFrame = frame.coerceIn(0, scene.frameCount - 1)
     }
+
+    /**
+     * "frame -> 3 / 6 (ring tap)": the frame actually selected (clamped by
+     * [setFrame]) over the frame count AT THAT MOMENT. Timing patterns and
+     * exposure edits change the frame count later in a session, so a bare
+     * "frame -> 20" read against the report's final "frames: 6" looked like an
+     * unclamped index (device report #1, item 2).
+     */
+    fun frameLog(source: String): String =
+        "frame -> ${currentFrame + 1} / ${scene.frameCount} ($source)"
 
     /** Ping-pong playback (bounces at the range ends) — session setting. */
     var pingPong by mutableStateOf(false)
@@ -685,7 +706,7 @@ class StudioState : ViewModel() {
         if (!layer.cels.containsKey(from)) return
         val dest = to.coerceIn(0, scene.frameCount - 1)
         updateLayer(layerId) { TimelineOps.moveCel(it, from, dest) }
-        logEvent("cel moved: layer ${layer.name} $from -> $dest")
+        logEvent("cel moved: layer ${layer.name} ${from + 1} -> ${dest + 1} (sheet, 1-based)")
     }
 
     /** Exposure span of the cel at [frame] on the given layer. */

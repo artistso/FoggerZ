@@ -87,7 +87,28 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    // Build identity for the in-app REPORT (device report #5): which APK is
+    // this? CI passes GITHUB_SHA / GITHUB_REF_NAME (GITHUB_HEAD_REF on PRs);
+    // local builds ask git; otherwise "unknown".
+    fun gitOut(vararg args: String): String? = runCatching {
+        val p = ProcessBuilder("git", *args).directory(rootProject.projectDir).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        if (p.waitFor() == 0 && out.isNotBlank()) out else null
+    }.getOrNull()
+    val foggerzGitSha: String = System.getenv("GITHUB_SHA")?.takeIf { it.isNotBlank() }?.take(8)
+        ?: gitOut("rev-parse", "--short=8", "HEAD") ?: "unknown"
+    val foggerzBranch: String = System.getenv("GITHUB_HEAD_REF")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("GITHUB_REF_NAME")?.takeIf { it.isNotBlank() }
+        ?: gitOut("rev-parse", "--abbrev-ref", "HEAD") ?: "unknown"
+    defaultConfig {
+        buildConfigField("String", "FOGGERZ_GIT_SHA", "\"$foggerzGitSha\"")
+        buildConfigField("String", "FOGGERZ_BRANCH", "\"$foggerzBranch\"")
+    }
 
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
