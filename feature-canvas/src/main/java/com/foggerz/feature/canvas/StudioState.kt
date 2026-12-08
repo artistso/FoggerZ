@@ -254,7 +254,7 @@ class StudioState : ViewModel() {
     var showOnionSettings by mutableStateOf(false)
     var isPlaying by mutableStateOf(false)
         private set
-    var showChecker by mutableStateOf(true)
+    var showChecker by mutableStateOf(false)
 
     // Mirror the engine's history availability for the toolbar buttons.
     var canUndo by mutableStateOf(false)
@@ -423,11 +423,19 @@ class StudioState : ViewModel() {
         for (layer in scene.layers) {
             if (!layer.visible) continue
             // Onion-skin ghosts (only for the active layer), composited below its drawing.
-            if (layer.id == activeLayerId) {
+            if (layer.id == activeLayerId || !onionLayerOnly) {
                 val ghosts = OnionSkinPlanner.plan(currentFrame, onionSkin) { frame ->
                     layer.cels[frame]?.surfaceId
                 }
                 for (g in ghosts) specs += g.toSpec(layer.opacity, layer.blendMode.ordinal)
+            }
+            // Dissolve playback: the previous drawing fades out under the current one.
+            if (isPlaying && dissolve && currentFrame > 0) {
+                val prev = layer.celAt(currentFrame - 1)
+                val now = layer.celAt(currentFrame)
+                if (prev != null && prev.surfaceId != now?.surfaceId) {
+                    specs += PaintEngine.LayerDrawSpec(prev.surfaceId, (layer.opacity * 0.45f).coerceIn(0f, 1f), layer.blendMode.ordinal)
+                }
             }
             // Motion blur: while playing, the adjacent frames' cels ghost in
             // under the current one (shutter effect), scaled by motionBlur.
@@ -996,6 +1004,330 @@ class StudioState : ViewModel() {
         return true
     }
 
+    // =====================================================================
+    // InkFrame parity: frame selection + frame ops, FX, paper, studio modes
+    // (inkframesv5 web FRAMES / ACTIONS / FX / LAYERS kids). Ops act on the
+    // selected frames when any are selected, else the current frame / whole
+    // timeline, exactly like the web build.
+    // =====================================================================
+
+    /** Frames picked in the FRAMES ▸ List branch (long-press) or by ALL. */
+    var selectedFrames by mutableStateOf<Set<Int>>(emptySet())
+    /** Dissolve playback: the previous frame cross-fades under the current one. */
+    var dissolve by mutableStateOf(false)
+    /** Zen (Actions ▸ Expand / Full): chrome hidden, the frame fills the stage. */
+    var zen by mutableStateOf(false)
+    /** Actions ▸ Text: high-contrast label capsules. */
+    var readableText by mutableStateOf(false)
+    /** Actions ▸ Stylus: only the pen draws (fingers navigate). */
+    var stylusOnly by mutableStateOf(false)
+    /** Actions ▸ Palm: big contact patches and fingers near a live pen are ignored. */
+    var palmReject by mutableStateOf(true)
+    /** Actions ▸ Pick: what the stylus barrel button does. */
+    var barrelMode by mutableStateOf(BarrelMode.PICK)
+    /** LINE ▸ QuickShape. */
+    var quickShape by mutableStateOf(false)
+    /** LINE ▸ Constellation. */
+    var constellation by mutableStateOf(false)
+    /** LINE ▸ Sym: 1 (off), 2, 4, 6, 8, 12. */
+    var symmetry by mutableStateOf(1)
+    /** SELECT orb: active marquee + copy-drag toggle. */
+    var selectTool by mutableStateOf(SelectTool.NONE)
+    var selectionCopy by mutableStateOf(false)
+    var hasSelection by mutableStateOf(false)
+    /** Actions ▸ Compare: before/after split with vs without the top layer. */
+    var compareMode by mutableStateOf(false)
+    /** Onion skin: ghost the active layer only (web O·Lay). */
+    var onionLayerOnly by mutableStateOf(true)
+
+    val maxFrames: Int get() = com.foggerz.core.model.ProjectTemplates.MAX_FRAMES
+
+    fun cycleSymmetry() {
+        val i = SYM_STEPS.indexOf(symmetry)
+        symmetry = SYM_STEPS[(i + 1).mod(SYM_STEPS.size)]
+        engine?.symmetry = symmetry
+        statusMessage = if (symmetry > 1) "Symmetry ×$symmetry" else "Symmetry off"
+        logEvent("symmetry: $symmetry")
+    }
+
+    fun toggleFrameSelection(f: Int) {
+        selectedFrames = if (f in selectedFrames) selectedFrames - f else selectedFrames + f
+    }
+
+    fun selectAllFrames() {
+        selectedFrames = (0 until scene.frameCount).toSet()
+        statusMessage = "Selected ${scene.frameCount} frames"
+    }
+
+    fun clearFrameSelection() {
+        selectedFrames = emptySet()
+        statusMessage = "Selection cleared"
+    }
+
+    private fun selectedOrCurrent(): List<Int> =
+        if (selectedFrames.isNotEmpty()) selectedFrames.filter { it < scene.frameCount }.sorted() else listOf(currentFrame)
+
+    /** Frames left before MAX_FRAMES; reports when [want] is capped. */
+    private fun capFrames(want: Int, what: String): Int {
+        val room = maxFrames - scene.frameCount
+        if (room <= 0) { statusMessage = "$what: frame limit reached ($maxFrames)"; return 0 }
+        if (want > room) statusMessage = "$what: capped at $maxFrames frames"
+        return want.coerceAtMost(room)
+    }
+
+    /** FRAMES ▸ Add / +4: [count] new blank drawings after the current frame. */
+    fun insertBlankFrames(count: Int) {
+        val n = capFrames(count.coerceIn(1, 48), "Insert")
+        if (n <= 0) return
+        val at = currentFrame + 1
+        val heldThrough = activeLayer.celAt(currentFrame)
+        val nextWasHold = at < scene.frameCount && !activeLayer.cels.containsKey(at)
+        updateScene { TimelineOps.insertFrames(it, at, n) }
+        val layerId = activeLayerId
+        val blanks = (0 until n).associate { (at + it) to Cel(surfaceId = surfaceIds.getAndIncrement()) }
+        // The frame after the inserted run keeps showing what it showed.
+        val keep = if (nextWasHold && heldThrough != null) mapOf((at + n) to heldThrough) else emptyMap()
+        updateLayer(layerId) { it.copy(cels = it.cels + blanks + keep) }
+        val before = currentFrame
+        currentFrame = at
+        selectedFrames = emptySet()
+        logEvent("frames inserted: $n blank at ${at + 1}")
+        if (before != currentFrame) logEvent(frameLog("insert frames"))
+        statusMessage = if (n == 1) "Frame added" else "$n frames added"
+    }
+
+    /** FRAMES ▸ Dup: copies the current frame (every layer) into a new frame after it. */
+    fun duplicateFrame() {
+        if (capFrames(1, "Duplicate") <= 0) return
+        val src = currentFrame
+        val at = src + 1
+        val sources = scene.layers.mapNotNull { l -> l.celAt(src)?.let { l.id to it.surfaceId } }
+        updateScene { TimelineOps.insertFrames(it, at, 1) }
+        val clones = sources.map { (lid, sid) -> Triple(lid, sid, surfaceIds.getAndIncrement()) }
+        updateScene { sc ->
+            sc.copy(layers = sc.layers.map { l ->
+                val c = clones.firstOrNull { it.first == l.id } ?: return@map l
+                l.copy(cels = l.cels + (at to Cel(surfaceId = c.third)))
+            })
+        }
+        postEngineWork?.invoke { e -> for (c in clones) e.cloneSurface(c.second, c.third) }
+        currentFrame = at
+        logEvent("frame duplicated: ${src + 1} -> ${at + 1}")
+        logEvent(frameLog("duplicate frame"))
+        statusMessage = "Frame duplicated"
+    }
+
+    /** FRAMES ▸ Del: deletes the selected frames (or the current one); never the last frame. */
+    fun deleteFrames() {
+        val idxs = selectedOrCurrent()
+        if (scene.frameCount - idxs.size < 1) { statusMessage = "Need at least one frame"; return }
+        for (f in idxs.sortedDescending()) updateScene { TimelineOps.removeFrames(it, f, 1) }
+        selectedFrames = emptySet()
+        clampCurrentFrame("delete frames")
+        logEvent("frames deleted: ${idxs.size}")
+        statusMessage = if (idxs.size == 1) "Frame deleted" else "${idxs.size} frames deleted"
+    }
+
+    /**
+     * Rewrites frames [range] of every layer so frame `range.first + k` shows
+     * what `order[k]` showed (an index into the old timeline). Holds are
+     * re-derived (consecutive identical drawings collapse back into one cel),
+     * and the frame after the range keeps its drawing.
+     */
+    private fun remapFrames(range: IntRange, order: List<Int>) {
+        updateScene { sc ->
+            sc.copy(layers = sc.layers.map { l ->
+                val visible = order.map { l.celAt(it) }
+                val after = range.last + 1
+                val keepAfter = if (after < sc.frameCount && !l.cels.containsKey(after)) l.celAt(after) else null
+                val cels = l.cels.filterKeys { it !in range }.toMutableMap()
+                var prev: Long? = l.celAt(range.first - 1)?.surfaceId
+                for ((k, cel) in visible.withIndex()) {
+                    val f = range.first + k
+                    val sid = cel?.surfaceId
+                    if (sid != prev || k == 0) {
+                        if (cel != null) cels[f] = cel
+                        else if (prev != null) cels[f] = Cel(surfaceId = surfaceIds.getAndIncrement()) // ends a hold with blank
+                    }
+                    prev = sid
+                }
+                if (keepAfter != null && keepAfter.surfaceId != prev) cels[after] = keepAfter
+                l.copy(cels = cels)
+            })
+        }
+    }
+
+    /** FRAMES ▸ Rev: reverses the selected frames (2+), else the whole timeline. */
+    fun reverseFrames() {
+        val idxs = if (selectedFrames.size >= 2) selectedFrames.sorted() else (0 until scene.frameCount).toList()
+        if (idxs.size < 2) { statusMessage = "Select 2+ frames to reverse"; return }
+        // Contiguous runs only reverse cleanly; reverse the span they cover.
+        val range = idxs.first()..idxs.last()
+        remapFrames(range, range.reversed().toList())
+        logEvent("frames reversed: ${range.first + 1}..${range.last + 1}")
+        statusMessage = "Reversed ${range.count()} frames"
+    }
+
+    /** FRAMES ▸ Ping: appends the reversed interior so the loop reads A-B-C-B-A. */
+    fun pingPongFrames() {
+        val seq = if (selectedFrames.size >= 2) selectedFrames.sorted() else (0 until scene.frameCount).toList()
+        if (seq.size < 2) { statusMessage = "Need 2+ frames for ping-pong"; return }
+        val tail0 = if (seq.size == 2) listOf(seq[0]) else seq.subList(1, seq.size - 1).reversed()
+        val n = capFrames(tail0.size, "Ping-pong")
+        if (n <= 0) return
+        val tail = tail0.take(n)
+        val at = seq.last() + 1
+        // Snapshot what each tail frame shows BEFORE inserting.
+        val shows = scene.layers.associate { l -> l.id to tail.map { l.celAt(it) } }
+        updateScene { TimelineOps.insertFrames(it, at, n) }
+        val clones = ArrayList<Pair<Long, Long>>()
+        updateScene { sc ->
+            sc.copy(layers = sc.layers.map { l ->
+                val list = shows[l.id] ?: return@map l
+                val cels = l.cels.toMutableMap()
+                var prev: Long? = l.celAt(at - 1)?.surfaceId
+                for ((k, cel) in list.withIndex()) {
+                    val f = at + k
+                    if (cel == null) {
+                        if (prev != null) cels[f] = Cel(surfaceId = surfaceIds.getAndIncrement())
+                        prev = null
+                        continue
+                    }
+                    val nid = surfaceIds.getAndIncrement()
+                    clones += cel.surfaceId to nid
+                    cels[f] = Cel(surfaceId = nid)
+                    prev = cel.surfaceId
+                }
+                // Keep whatever followed the inserted run.
+                val after = at + n
+                if (after < sc.frameCount && !l.cels.containsKey(after)) l.celAt(at - 1)?.let { cels[after] = it }
+                l.copy(cels = cels)
+            })
+        }
+        postEngineWork?.invoke { e -> for ((s, d) in clones) e.cloneSurface(s, d) }
+        selectedFrames = (at until at + n).toSet()
+        logEvent("ping-pong baked: $n frames at ${at + 1}")
+        statusMessage = "Ping-pong · +$n frames"
+    }
+
+    /** FRAMES ▸ Twos: every selected drawing (or the current one) holds for 2. */
+    fun setOnTwos() {
+        val idxs = selectedOrCurrent().filter { activeLayer.cels.containsKey(it) }
+        if (idxs.isEmpty()) { statusMessage = "No drawing here to put on twos"; return }
+        for (f in idxs.sortedDescending()) setExposure(f, 2)
+        statusMessage = "On twos · ${idxs.size} frame${if (idxs.size == 1) "" else "s"}"
+        logEvent("on twos: ${idxs.size}")
+    }
+
+    /** FRAMES ▸ H+ / H−: holds of the selected drawings (or the current one), 1..8. */
+    fun adjustHolds(delta: Int) {
+        val idxs = selectedOrCurrent().filter { activeLayer.cels.containsKey(it) }
+        if (idxs.isEmpty()) { statusMessage = "No drawing here to hold"; return }
+        for (f in idxs.sortedDescending()) setExposure(f, (exposureSpan(f) + delta).coerceIn(1, 8))
+        statusMessage = "Hold ${if (delta > 0) "+" else "−"} · ${idxs.size} frame${if (idxs.size == 1) "" else "s"}"
+        logEvent("hold ${if (delta > 0) "+" else "-"}: ${idxs.size}")
+    }
+
+    /** FRAMES ▸ Clear / ACTIONS ▸ Clear: wipes the current drawing's pixels (undoable). */
+    fun clearCurrentPixels(): Boolean {
+        val cel = activeLayer.celAt(currentFrame) ?: return false
+        val changed = engine?.clearSurface(cel.surfaceId) ?: false
+        statusMessage = if (changed) "Frame cleared" else "Nothing to clear"
+        if (changed) logEvent("frame cleared: ${currentFrame + 1}")
+        return changed
+    }
+
+    /** FX ▸ Bloom / Sparkle / Chroma on the current drawing (undoable). */
+    fun applyFx(kind: FxKind): Boolean {
+        val eng = engine ?: return false
+        val cel = activeLayer.celAt(currentFrame)
+        if (cel == null) { statusMessage = "Draw something first"; return false }
+        val w = project.canvas.widthPx
+        val h = project.canvas.heightPx
+        val changed = eng.applyOp(cel.surfaceId) { px ->
+            when (kind) {
+                FxKind.BLOOM -> PixelFx.bloom(px, w, h)
+                FxKind.SPARKLE -> PixelFx.sparkle(px, w, h, seed = (System.nanoTime() and 0xFFFF).toInt())
+                FxKind.CHROMA -> PixelFx.chroma(px, w, h)
+            }
+        }
+        statusMessage = if (changed) "${kind.title} applied" else "${kind.title}: nothing bright enough"
+        logEvent("fx ${kind.name.lowercase()}: ${if (changed) "applied" else "no change"}")
+        return changed
+    }
+
+    /** Layers ▸ Flat: merges every layer down into one. */
+    fun flattenLayers() {
+        var guard = 0
+        while (scene.layers.size > 1 && guard++ < 64) mergeLayerDown(scene.layers.last().id)
+        statusMessage = "Flattened"
+    }
+
+    /** Layers ▸ Blend: cycles the active layer's blend mode. */
+    fun cycleBlend() {
+        val next = BlendMode.entries[(activeLayer.blendMode.ordinal + 1) % BlendMode.entries.size]
+        setLayerBlendMode(activeLayerId, next)
+        statusMessage = "Blend · ${next.displayName}"
+    }
+
+    /** Layers ▸ Import: lays an image (fit-centred) on a new layer at the current frame. */
+    fun importImageLayer(argb: IntArray, srcW: Int, srcH: Int, name: String = "Imported") {
+        val eng = engine ?: run { statusMessage = "Canvas not ready yet"; return }
+        val w = project.canvas.widthPx
+        val h = project.canvas.heightPx
+        val fitted = PixelFx.fitInto(argb, srcW, srcH, w, h)
+        val sid = surfaceIds.getAndIncrement()
+        eng.installSurface(sid, fitted)
+        val layer = Layer(name = name, cels = mapOf(currentFrame to Cel(surfaceId = sid)))
+        updateScene { it.copy(layers = it.layers + layer) }
+        activeLayerId = layer.id
+        logEvent("image imported: ${srcW}x$srcH -> layer")
+        statusMessage = "Image imported on a new layer"
+    }
+
+    /** Actions ▸ Paper: the paper colour (project-wide; shown on screen and in exports). */
+    val paperArgb: Int get() = project.canvas.backgroundColor.toArgb()
+
+    fun setPaper(argb: Int) {
+        project = project.copy(
+            canvas = project.canvas.copy(backgroundColor = RgbaColor.fromArgb(argb)),
+            modifiedAtEpochMs = System.currentTimeMillis(),
+        )
+        logEvent("paper: #${"%08X".format(argb)}")
+    }
+
+    fun cyclePaper() {
+        val next = com.foggerz.core.model.ProjectPaper.next(paperArgb)
+        setPaper(next.argb)
+        statusMessage = "Paper · ${next.displayName}"
+    }
+
+    /** Onion depth (web O·Depth dial, 0..8 frames each way; 0 = off). */
+    fun setOnionDepth(d: Int) {
+        val depth = d.coerceIn(0, OnionSkinSettings.MAX_RANGE)
+        onionSkin = onionSkin.copy(enabled = depth > 0, framesBefore = depth, framesAfter = depth)
+    }
+
+    /** Draw list without the top visible layer (Compare's "before" side). */
+    fun buildDrawListWithoutTop(): List<PaintEngine.LayerDrawSpec> {
+        val top = scene.layers.lastOrNull { it.visible }?.id
+        val specs = ArrayList<PaintEngine.LayerDrawSpec>()
+        for (layer in scene.layers) {
+            if (!layer.visible || layer.id == top) continue
+            val cel = layer.celAt(currentFrame) ?: continue
+            specs += PaintEngine.LayerDrawSpec(cel.surfaceId, layer.opacity, layer.blendMode.ordinal)
+        }
+        return specs
+    }
+
+    /** Replaces the document with a starter template (Start overlay / NEW). */
+    fun startFromTemplate(t: com.foggerz.core.model.ProjectTemplate) {
+        replaceProject(com.foggerz.core.model.ProjectTemplates.create(t))
+        selectedFrames = emptySet()
+        logEvent("template: ${t.id} ${t.widthPx}x${t.heightPx} ${t.frameCount}f @${t.fps}")
+        statusMessage = "New · ${t.name}"
+    }
+
     fun updateLayer(id: String, transform: (Layer) -> Layer) {
         updateScene { sc -> sc.copy(layers = sc.layers.map { if (it.id == id) transform(it) else it }) }
     }
@@ -1010,14 +1342,16 @@ class StudioState : ViewModel() {
     companion object {
         const val SESSION_LOG_CAP = 2000
 
-        fun newProject(): Project {
-            val layer = Layer(name = "Layer 1")
-            val scene = Scene(name = "Scene 1", frameCount = 24, layers = listOf(layer))
-            return Project(
-                name = "Untitled",
-                canvas = CanvasSpec(widthPx = 1280, heightPx = 720, fps = 24),
-                scenes = listOf(scene),
-            )
-        }
+        /** InkFrame's default document: Classic sketch (1024×768, 12 fps, 1 frame, blush paper). */
+        fun newProject(): Project =
+            com.foggerz.core.model.ProjectTemplates.create(com.foggerz.core.model.ProjectTemplates.classic)
+
+        val SYM_STEPS = listOf(1, 2, 4, 6, 8, 12)
     }
 }
+
+/** What the stylus barrel button does (Actions ▸ Pick cycles it). */
+enum class BarrelMode(val title: String) { PICK("Pick"), ERASE("Erase"), OFF("Off") }
+
+/** FX orb one-shot filters (web Bloom / Sparkle / Chroma). */
+enum class FxKind(val title: String) { BLOOM("Bloom"), SPARKLE("Sparkle"), CHROMA("Chroma") }
