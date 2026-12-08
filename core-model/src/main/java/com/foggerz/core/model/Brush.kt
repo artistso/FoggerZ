@@ -45,7 +45,11 @@ data class Brush(
     }
 }
 
-enum class BrushKind { ROUND, PENCIL, INK, AIRBRUSH, ERASER, MARKER }
+enum class BrushKind {
+    ROUND, PENCIL, INK, AIRBRUSH, ERASER, MARKER,
+    // InkFrame brush library (inkframesv5 web `brushes[]`, dab()):
+    WATER, FROST, SMUDGE, GLOW, NEON, STAR,
+}
 
 object DefaultBrushes {
     val pencil = Brush("pencil", "Pencil", BrushKind.PENCIL, sizePx = 6f, hardness = 0.95f, spacing = 0.05f)
@@ -59,5 +63,23 @@ object DefaultBrushes {
     val marker = Brush("marker", "Marker", BrushKind.MARKER, sizePx = 40f, hardness = 0.7f, opacity = 0.85f)
     val eraser = Brush("eraser", "Eraser", BrushKind.ERASER, sizePx = 40f, hardness = 0.8f)
 
-    val all = listOf(pencil, ink, round, airbrush, marker, eraser)
+    // InkFrame's library, same ids / sizes / opacity / hardness as the web
+    // `brushes[]` table, so the TOOLS fan is the InkFrame fan.
+    /** Watercolor: wet-edge rim, pigment build-up on repeat passes. */
+    val water = Brush("water", "Water", BrushKind.WATER, sizePx = 48f, hardness = 0.05f, opacity = 0.32f, spacing = 0.10f, buildUp = true)
+    /** Frost glass: milky translucent body, icy rim, crystalline scratches. */
+    val frost = Brush("frost", "Frost", BrushKind.FROST, sizePx = 54f, hardness = 0.12f, opacity = 0.58f, spacing = 0.14f, buildUp = true)
+    /** Smudge: pulls the active layer's pixels along the stroke. */
+    val smudge = Brush("smudge", "Smudge", BrushKind.SMUDGE, sizePx = 42f, hardness = 0.18f, opacity = 0.62f, spacing = 0.10f)
+    /** Glow: soft additive light. */
+    val glow = Brush("glow", "Glow", BrushKind.GLOW, sizePx = 64f, hardness = 0.15f, opacity = 0.5f, spacing = 0.10f, buildUp = true)
+    /** Neon: bright thin core inside a wide additive halo. */
+    val neon = Brush("neon", "Neon", BrushKind.NEON, sizePx = 8f, hardness = 0.98f, spacing = 0.12f, buildUp = true)
+    /** Star: a four-point light-cross flare per dab (stamped, widely spaced). */
+    val star = Brush("star", "Star", BrushKind.STAR, sizePx = 22f, hardness = 1f, spacing = 1.4f, pressureToSize = false, buildUp = true)
+
+    /** The InkFrame TOOLS order (pencil, ink, marker, water, frost, smudge, glow, neon, star, eraser). */
+    val inkFrame = listOf(pencil, ink, marker, water, frost, smudge, glow, neon, star, eraser)
+
+    val all = listOf(pencil, ink, round, airbrush, marker, water, frost, smudge, glow, neon, star, eraser)
 }
