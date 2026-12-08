@@ -108,6 +108,7 @@ private fun SheetRow(
 ) {
     val active = layer.id == state.activeLayerId
     var labelDragAcc by remember(layer.id) { mutableStateOf(0f) }
+    var labelDragSteps by remember(layer.id) { mutableStateOf(0) }
     val rowH = 30.dp
     Row(
         Modifier.fillMaxWidth().height(rowH).padding(top = 3.dp),
@@ -138,12 +139,25 @@ private fun SheetRow(
                                     if (steps < 0) state.moveLayerUp(layer.id) else state.moveLayerDown(layer.id)
                                 }
                                 labelDragAcc -= steps * pitch
-                                state.logEvent("layer reorder: ${layer.name} ${if (steps < 0) "up" else "down"} ${kotlin.math.abs(steps)}")
+                                labelDragSteps += steps
                                 onChanged()
                             }
                         },
-                        onDragEnd = { labelDragAcc = 0f },
-                        onDragCancel = { labelDragAcc = 0f },
+                        // One line per reorder drag, on release.
+                        onDragEnd = {
+                            labelDragAcc = 0f
+                            if (labelDragSteps != 0) {
+                                state.logEvent("layer reorder: ${layer.name} ${if (labelDragSteps < 0) "up" else "down"} ${kotlin.math.abs(labelDragSteps)} (drag)")
+                            }
+                            labelDragSteps = 0
+                        },
+                        onDragCancel = {
+                            labelDragAcc = 0f
+                            if (labelDragSteps != 0) {
+                                state.logEvent("layer reorder: ${layer.name} ${if (labelDragSteps < 0) "up" else "down"} ${kotlin.math.abs(labelDragSteps)} (drag cancelled)")
+                            }
+                            labelDragSteps = 0
+                        },
                     )
                 }
                 .padding(horizontal = 6.dp),
@@ -164,7 +178,7 @@ private fun SheetRow(
                     detectTapGestures(onTap = { offset ->
                         val f = (offset.x / cellPx).toInt().coerceIn(0, frameCount - 1)
                         state.activeLayerId = layer.id
-                        state.setFrame(f)
+                        state.setFrame(f, "sheet tap")
                         onChanged()
                     })
                 },

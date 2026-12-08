@@ -721,8 +721,10 @@ fun StudioScreen(
                                 continue
                             }
                             change.consume()
-                            state.setFrame(slot.index)
-                            state.logEvent(state.frameLog("ring tap"))
+                            // One line for the whole press: "ring tap" unless it
+                            // turns into a scrub.
+                            state.beginFrameGesture("ring", "ring tap")
+                            state.setFrame(slot.index, "ring")
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             canvasView?.requestRender()
                             // A press on a slot where a cel STARTS can drag
@@ -738,6 +740,7 @@ fun StudioScreen(
                             val startPos = downPos
                             var mode: GestureMath.RingDragMode? = null
                             var up = false
+                            try {
                             while (!up) {
                                 val ev = awaitPointerEvent(PointerEventPass.Main)
                                 val ch = ev.changes.firstOrNull { it.id == change.id } ?: break
@@ -761,6 +764,7 @@ fun StudioScreen(
                                     ringDragSource = -1
                                     ringDragHover = -1
                                     ringDragSpan = 0
+                                    state.endFrameGesture("ring")
                                     canvasView?.requestRender()
                                     up = true
                                 } else if (ch.positionChanged()) {
@@ -799,8 +803,8 @@ fun StudioScreen(
                                             // No cel to drag here: the press scrubs.
                                             nearestIn(slots, pos)?.let {
                                                 if (it.index != state.currentFrame) {
-                                                    state.setFrame(it.index)
-                                                    state.logEvent(state.frameLog("ring scrub"))
+                                                    state.relabelFrameGesture("ring", "ring scrub")
+                                                    state.setFrame(it.index, "ring")
                                                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                                     canvasView?.requestRender()
                                                 }
@@ -808,6 +812,10 @@ fun StudioScreen(
                                         }
                                     }
                                 }
+                            }
+                            } finally {
+                                // Pointer lost without a release event: still close the scrub.
+                                state.endFrameGesture("ring")
                             }
                         }
                     }

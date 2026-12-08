@@ -223,6 +223,7 @@ class StudioState : ViewModel() {
             if (scene.frameCount != before) {
                 logEvent("timeline: $before -> ${scene.frameCount} frames (${pattern.label})")
             }
+            clampCurrentFrame("timing pattern")
         }
     }
     /** Tool-modifier toggles surfaced by the modifier rail. */
@@ -324,12 +325,17 @@ class StudioState : ViewModel() {
     /** Stats of the most recent stroke, from the engine (see PaintEngine.StrokeStats). */
     @Volatile var lastStrokeProbe: PaintEngine.StrokeStats? = null
 
-    /** Session event log for the exportable report (newest last, capped). */
+    /**
+     * Session event log for the exportable report (newest last, capped).
+     * Was capped at 200: one light-sphere drag logged ~200 samples and pushed
+     * the whole earlier session out of the report. Continuous controls now log
+     * once per gesture, and the cap is generous.
+     */
     val sessionLog = mutableStateListOf<String>()
 
     fun logEvent(text: String) {
         sessionLog += text
-        while (sessionLog.size > 200) sessionLog.removeAt(0)
+        while (sessionLog.size > SESSION_LOG_CAP) sessionLog.removeAt(0)
     }
 
     private fun String.jsonEsc(): String =
@@ -460,7 +466,11 @@ class StudioState : ViewModel() {
         project = loaded
         val firstScene = loaded.activeScene ?: loaded.scenes.firstOrNull()
         activeLayerId = firstScene?.layers?.firstOrNull()?.id ?: activeLayerId
+        if (isPlaying) stopPlayback("playback interrupted")
+        val hadFrame = currentFrame
         currentFrame = 0
+        logEvent("project loaded/new: \u201c${loaded.name}\u201d, ${scene.frameCount} frames")
+        if (hadFrame != 0) logEvent(frameLog("project loaded/new"))
         val maxId = loaded.scenes
             .flatMap { it.layers }
             .flatMap { it.cels.values }
@@ -469,8 +479,44 @@ class StudioState : ViewModel() {
         isPlaying = false
     }
 
-    fun setFrame(frame: Int) {
-        currentFrame = frame.coerceIn(0, scene.frameCount - 1)
+    // Continuous frame gestures (ring / timeline / sheet scrub) in progress:
+    // key -> label used in the single log line written when the gesture ends.
+    private val frameGestures = HashMap<String, String>()
+    private var playbackLogFrom = -1
+
+    /** The ONE logged frame setter. Every frame change goes through it. */
+    fun setFrame(frame: Int, source: String = "set frame") {
+        val next = frame.coerceIn(0, scene.frameCount - 1)
+        if (next == currentFrame) return
+        currentFrame = next
+        if (source !in frameGestures) logEvent(frameLog(source))
+    }
+
+    /**
+     * A frame change that is a side effect of another logged operation
+     * (exposure edit, timing pattern, cel move/duplicate, project load):
+     * logged only when the current frame actually moved.
+     */
+    private fun clampCurrentFrame(source: String) {
+        val before = currentFrame
+        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
+        if (currentFrame != before) logEvent(frameLog(source))
+    }
+
+    /** Start of a continuous scrub: its steps update a single log line. */
+    /** [key] identifies the control; [label] is what its end line says. */
+    fun beginFrameGesture(key: String, label: String = key) {
+        if (key !in frameGestures) frameGestures[key] = label
+    }
+
+    /** Relabel a gesture in progress (a ring press that turned into a scrub). */
+    fun relabelFrameGesture(key: String, label: String) {
+        if (key in frameGestures) frameGestures[key] = label
+    }
+
+    /** End of a continuous scrub: exactly one line, `frame -> n / N (label)`. */
+    fun endFrameGesture(key: String) {
+        frameGestures.remove(key)?.let { logEvent(frameLog(it)) }
     }
 
     /**
@@ -483,6 +529,10 @@ class StudioState : ViewModel() {
     fun frameLog(source: String): String =
         "frame -> ${currentFrame + 1} / ${scene.frameCount} ($source)"
 
+    /** "light sphere: az 130 el 5 (drag)": one line per light gesture. */
+    fun lightLog(source: String): String =
+        "light sphere: az ${lightAzimuth.roundToInt()} el ${lightElevation.roundToInt()} ($source)"
+
     /** Ping-pong playback (bounces at the range ends) — session setting. */
     var pingPong by mutableStateOf(false)
     private var playbackDirection = 1
@@ -494,8 +544,24 @@ class StudioState : ViewModel() {
         statusMessage = if (pingPong) "Ping-pong on — playback bounces at the range ends" else "Ping-pong off"
     }
 
-    fun togglePlay() { isPlaying = !isPlaying }
-    fun stop() { isPlaying = false }
+    fun togglePlay() {
+        if (isPlaying) stopPlayback("playback pause") else startPlayback()
+    }
+
+    fun stop() = stopPlayback("playback stop")
+
+    private fun startPlayback() {
+        isPlaying = true
+        playbackLogFrom = currentFrame
+    }
+
+    /** Playback logs once, when it stops: `frame -> n / N (playback pause)`, if it moved. */
+    private fun stopPlayback(source: String) {
+        if (!isPlaying) return
+        isPlaying = false
+        if (playbackLogFrom >= 0 && playbackLogFrom != currentFrame) logEvent(frameLog(source))
+        playbackLogFrom = -1
+    }
 
     /** Milliseconds per frame at the project frame rate (drives the playback loop). */
     val frameDurationMs: Long get() = PlaybackOps.frameDurationMs(project.canvas.fps)
@@ -509,7 +575,7 @@ class StudioState : ViewModel() {
         }
         val (next, stillPlaying) = PlaybackOps.nextFrame(currentFrame, scene.playbackRange, scene.loop)
         currentFrame = next
-        if (!stillPlaying) isPlaying = false
+        if (!stillPlaying) stopPlayback("playback end")
     }
 
     // --- Playback range (in/out points), FPS, loop ---------------------------
@@ -696,7 +762,9 @@ class StudioState : ViewModel() {
         if (!activeLayer.cels.containsKey(from)) return
         val dest = to.coerceIn(0, scene.frameCount - 1)
         updateLayer(activeLayerId) { TimelineOps.moveCel(it, from, dest) }
+        val before = currentFrame
         currentFrame = dest
+        if (before != currentFrame) logEvent(frameLog("cel move"))
     }
 
     /** Moves a cel on ANY layer (multi-track sheet drags). */
@@ -729,7 +797,7 @@ class StudioState : ViewModel() {
             return false
         }
         updateScene { TimelineOps.withExposure(it, layerId, frame, newSpan) }
-        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
+        clampCurrentFrame("exposure change")
         logEvent("exposure set: frame ${frame + 1} x$newSpan")
         return true
     }
@@ -860,7 +928,9 @@ class StudioState : ViewModel() {
         if (to >= scene.frameCount) updateScene { TimelineOps.insertFrames(it, scene.frameCount, to - scene.frameCount + 1) }
         updateLayer(activeLayerId) { TimelineOps.duplicateCel(it, currentFrame, to, newId) }
         postEngineWork?.invoke { engine -> engine.cloneSurface(src.surfaceId, newId) }
+        val before = currentFrame
         currentFrame = to
+        if (before != currentFrame) logEvent(frameLog("duplicate cel"))
     }
 
     /** Pastes the clipboard cel onto the current frame as an independent drawing. */
@@ -879,7 +949,7 @@ class StudioState : ViewModel() {
     /** Removes the current frame across all layers (shifts later cels left). */
     fun removeFrame() {
         updateScene { TimelineOps.removeFrames(it, currentFrame, 1) }
-        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
+        clampCurrentFrame("remove frame")
     }
 
     /** Timeline-workspace H−/H+: adjusts the current cel's hold by [delta]. */
@@ -922,7 +992,7 @@ class StudioState : ViewModel() {
         if (!activeLayer.cels.containsKey(frame)) return false
         if (TimelineOps.exposureShrinkBlocked(scene, activeLayerId, frame, newSpan)) return false
         updateScene { TimelineOps.withExposure(it, activeLayerId, frame, newSpan) }
-        currentFrame = currentFrame.coerceIn(0, scene.frameCount - 1)
+        clampCurrentFrame("exposure change")
         return true
     }
 
@@ -938,6 +1008,8 @@ class StudioState : ViewModel() {
     }
 
     companion object {
+        const val SESSION_LOG_CAP = 2000
+
         fun newProject(): Project {
             val layer = Layer(name = "Layer 1")
             val scene = Scene(name = "Scene 1", frameCount = 24, layers = listOf(layer))

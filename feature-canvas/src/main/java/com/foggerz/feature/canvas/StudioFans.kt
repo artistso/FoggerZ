@@ -209,25 +209,39 @@ fun ColorPanel(state: StudioState, palette: GlassPalette, onChanged: () -> Unit)
 @Composable
 fun LightSphereControl(state: StudioState, palette: GlassPalette) {
     val light = com.foggerz.engine.gl.LightPosition(state.lightAzimuth, state.lightElevation)
+    var lightDragMoved by remember { mutableStateOf(false) }
+    // Position on the disc -> light: angle = azimuth, distance from the
+    // centre = elevation (centre = 90 deg straight at the art, rim =
+    // grazing). The elevation bottoms out at 5 deg at the rim (90 - 85).
+    fun applyLightAt(pos: Offset, w: Float, h: Float) {
+        val dx = pos.x - w / 2f
+        val dy = pos.y - h / 2f
+        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+        val frac = (dist / (w / 2f)).coerceIn(0f, 1f)
+        var az = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
+        if (az < 0f) az += 360f
+        state.lightAzimuth = az
+        state.lightElevation = 90f - frac * 85f
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(104.dp).clip(CircleShape)
                 .background(palette.deepBg.copy(alpha = 0.6f))
                 .border(1.dp, palette.rim, CircleShape)
                 .pointerInput(Unit) {
-                    detectDragGestures { change, _ ->
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val dx = change.position.x - cx
-                        val dy = change.position.y - cy
-                        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-                        val maxD = size.width / 2f
-                        val frac = (dist / maxD).coerceIn(0f, 1f)
-                        var az = Math.toDegrees(kotlin.math.atan2(-dy.toDouble(), dx.toDouble())).toFloat()
-                        if (az < 0f) az += 360f
-                        state.lightAzimuth = az
-                        state.lightElevation = 90f - frac * 85f
-                        state.logEvent("light sphere: az ${state.lightAzimuth.roundToInt()} el ${state.lightElevation.roundToInt()}")
+                    // One report line per gesture, on release (it used to log
+                    // every drag sample: ~200 lines that pushed the rest of
+                    // the session out of the capped event buffer).
+                    detectDragGestures(
+                        onDragStart = { pos ->
+                            lightDragMoved = false
+                            applyLightAt(pos, size.width.toFloat(), size.height.toFloat())
+                        },
+                        onDragEnd = { state.logEvent(state.lightLog(if (lightDragMoved) "drag" else "tap")) },
+                        onDragCancel = { state.logEvent(state.lightLog("drag cancelled")) },
+                    ) { change, _ ->
+                        lightDragMoved = true
+                        applyLightAt(change.position, size.width.toFloat(), size.height.toFloat())
                     }
                 },
         ) {
