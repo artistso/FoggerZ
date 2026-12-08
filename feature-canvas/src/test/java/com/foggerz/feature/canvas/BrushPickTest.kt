@@ -33,7 +33,7 @@ class BrushPickTest {
 
     @Test
     fun sheet_shrink_that_would_delete_another_layers_cels_is_refused() {
-        val state = StudioState()
+        val state = longState()
         val base = state.activeLayerId
         // Base layer: cel at 0 holding through frame 5 (next cel at 6).
         state.updateLayer(base) { it.copy(cels = mapOf(0 to com.foggerz.core.model.Cel(surfaceId = 1L), 6 to com.foggerz.core.model.Cel(surfaceId = 2L))) }
