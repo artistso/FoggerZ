@@ -419,6 +419,10 @@ class CanvasView(
 
     private enum class Mode { IDLE, DRAW, NAVIGATE, SHAPE }
     private var mode = Mode.IDLE
+    // Where/how far the current DRAW touch went (cancel-vs-commit decision).
+    private var strokeDownX = 0f
+    private var strokeDownY = 0f
+    private var strokeTravelPx = 0f
 
     /** The LINE orb's shape tools: when not FREE, a drag commits a shape stroke. */
     var shapeMode: ShapeMode = ShapeMode.FREE
@@ -512,6 +516,9 @@ class CanvasView(
                     }
                     else -> {
                         mode = Mode.DRAW
+                        strokeDownX = event.getX(0)
+                        strokeDownY = event.getY(0)
+                        strokeTravelPx = 0f
                         val cfg = strokeConfig()
                         engine.beginStroke(cfg.targetSurfaceId, cfg.brush, cfg.color, sample(0, first = true))
                         invalidate()
@@ -530,6 +537,10 @@ class CanvasView(
 
             MotionEvent.ACTION_MOVE -> when (mode) {
                 Mode.DRAW -> {
+                    strokeTravelPx = maxOf(
+                        strokeTravelPx,
+                        kotlin.math.hypot(event.getX(0) - strokeDownX, event.getY(0) - strokeDownY),
+                    )
                     for (h in 0 until event.historySize) {
                         engine.extendStroke(sample(0, h))
                     }
@@ -555,7 +566,19 @@ class CanvasView(
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (mode == Mode.NAVIGATE && event.actionMasked == MotionEvent.ACTION_UP) endNavigation()
-                if (mode == Mode.DRAW) engine.endStroke()
+                if (mode == Mode.DRAW) {
+                    // CANCEL right after the DOWN = Compose chrome above the
+                    // canvas claimed this touch: discard the wet stroke instead
+                    // of committing a dot. A cancel deep into a real stroke
+                    // (palm on an orb mid-line) still keeps the line.
+                    val discard = event.actionMasked == MotionEvent.ACTION_CANCEL &&
+                        GestureMath.discardCancelledStroke(
+                            durationMs = event.eventTime - event.downTime,
+                            travelPx = strokeTravelPx,
+                            slopPx = 24f * resources.displayMetrics.density,
+                        )
+                    if (discard) engine.cancelStroke() else engine.endStroke()
+                }
                 if (mode == Mode.SHAPE && event.actionMasked == MotionEvent.ACTION_UP) {
                     commitShape(event)
                 }

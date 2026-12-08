@@ -171,6 +171,34 @@ class CpuPaintEngine(
         bump(strokeCelId)
     }
 
+    /**
+     * The gesture was CANCELLED (AndroidView interop sends ACTION_CANCEL when
+     * Compose chrome — an orb, fan kid, panel — takes the touch over after the
+     * view already saw the DOWN in the Initial pass). Throw the wet stroke
+     * away: restore the cel to its pre-stroke pixels, push no undo entry and
+     * report no stroke. Before this, a cancelled touch was committed as a
+     * 1-dab dot (Steven's device report #1: ten 1-dab strokes on the right).
+     */
+    fun cancelStroke() {
+        if (activeStroke == null) return
+        val celId = strokeCelId
+        val beforeFull = strokeBeforeFull
+        if (beforeFull != null && celId >= 0) {
+            val px = pixels(celId)
+            if (px.size == beforeFull.size) {
+                System.arraycopy(beforeFull, 0, px, 0, px.size)
+                bump(celId)
+            }
+        }
+        activeStroke = null
+        strokeCelId = -1L
+        strokeBrush = null
+        strokeBeforeFull = null
+        radiusGuard = null
+        dabIndex = 0
+        dirty.reset()
+    }
+
     fun endStroke() {
         val proc = activeStroke ?: return
         val brush = strokeBrush

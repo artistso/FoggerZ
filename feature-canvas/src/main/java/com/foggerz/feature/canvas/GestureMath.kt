@@ -1,5 +1,6 @@
 package com.foggerz.feature.canvas
 
+import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -172,7 +173,8 @@ object GestureMath {
 
     /** First ring radius from the orb centre (orb disc 54 dp + clearance). */
     const val INNER_RADIUS = 100f
-    const val INNER_PUCK = 46f
+    // 48 dp: Android minimum touch target (was 46).
+    const val INNER_PUCK = 48f
     const val OUTER_PUCK = 50f
     /** Minimum caption size: device verdicts flagged the old 8 sp captions as unreadable. */
     const val CAPTION_SP = 10f
@@ -324,6 +326,30 @@ object GestureMath {
         return floatArrayOf(
             pucks.minOf { it.left }, pucks.minOf { it.top },
             pucks.maxOf { it.right }, pucks.maxOf { it.bottom },
+        )
+    }
+
+    /**
+     * Hull of one open fan: the bounding rect of its kids plus its orb
+     * anchor, padded by [pad] dp. Touches inside belong to the fan's chrome
+     * (kids or the gaps between them), never to the canvas or the ring.
+     */
+    /**
+     * ACTION_CANCEL on a DRAW touch: true = throw the stroke away. A cancel
+     * that arrives while the touch is still young and short is chrome
+     * claiming a tap (device report #1's 1-dab dots); an older or longer
+     * stroke is real drawing and is committed.
+     */
+    fun discardCancelledStroke(durationMs: Long, travelPx: Float, slopPx: Float): Boolean =
+        durationMs < 250L && travelPx < slopPx
+
+    fun fanHull(pucks: List<Puck>, anchor: Offset, pad: Float = 8f): FloatArray? {
+        val b = fanBounds(pucks) ?: return null
+        return floatArrayOf(
+            minOf(b[0], anchor.x - 27f) - pad,
+            minOf(b[1], anchor.y - 27f) - pad,
+            maxOf(b[2], anchor.x + 27f) + pad,
+            maxOf(b[3], anchor.y + 27f + 16f) + pad,
         )
     }
 
