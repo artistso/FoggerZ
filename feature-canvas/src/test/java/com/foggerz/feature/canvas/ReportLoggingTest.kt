@@ -40,7 +40,7 @@ class ReportLoggingTest {
 
     @Test
     fun setFrameLogsSourceAndCount() {
-        val s = StudioState()
+        val s = longState()
         s.setFrame(2, "sheet tap")
         assertEquals(listOf("frame -> 3 / ${s.scene.frameCount} (sheet tap)"), frameLines(s))
         s.setFrame(2, "sheet tap") // no change, no line
@@ -49,7 +49,7 @@ class ReportLoggingTest {
 
     @Test
     fun scrubGestureLogsOnceOnRelease() {
-        val s = StudioState()
+        val s = longState()
         s.beginFrameGesture("ring", "ring tap")
         s.setFrame(5, "ring")
         s.relabelFrameGesture("ring", "ring scrub")
@@ -63,7 +63,7 @@ class ReportLoggingTest {
 
     @Test
     fun playbackLogsOnceOnStop() {
-        val s = StudioState()
+        val s = longState()
         s.togglePlay()
         repeat(4) { s.advancePlayback() }
         assertEquals(0, frameLines(s).size)

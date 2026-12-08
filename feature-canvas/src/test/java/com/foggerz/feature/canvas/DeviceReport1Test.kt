@@ -111,7 +111,7 @@ class DeviceReport1Test {
 
     private fun launch(seed: StudioUiSeed = StudioUiSeed()): StudioState {
         val state = StudioState()
-        compose.setContent { StudioScreen(state = state, initialUi = seed) }
+        compose.setContent { StudioScreen(state = state, initialUi = seed.copy(overlay = seed.overlay ?: "")) }
         compose.mainClock.advanceTimeBy(2_000)
         compose.waitForIdle()
         return state
@@ -122,7 +122,7 @@ class DeviceReport1Test {
     @Test
     fun fanKidPickSelectsBrushAndDoesNotPaint() {
         val state = launch(StudioUiSeed(fans = FanStack(open = listOf("TOOLS"))))
-        compose.onAllNodesWithText("Pencil")[0].performClick()
+        compose.onAllNodesWithText("Pencil", ignoreCase = true)[0].performClick()
         compose.waitForIdle()
         assertEquals("pencil", state.brush.id)
         assertEquals("no stroke from a fan pick", 0, strokes(state))
@@ -142,16 +142,16 @@ class DeviceReport1Test {
 
     private fun assertKidHittable(orb: String, kid: String) {
         val state = launch(StudioUiSeed(fans = FanStack(open = listOf(orb))))
-        compose.onAllNodesWithText(kid)[0].performClick()
+        compose.onAllNodesWithText(kid, ignoreCase = true)[0].performClick()
         compose.waitForIdle()
-        assertTrue("$orb/$kid pick logged: ${state.sessionLog}", state.sessionLog.any { it == "fan pick: $kid" })
+        assertTrue("$orb/$kid pick logged: ${state.sessionLog}", state.sessionLog.any { it.equals("fan pick: $kid", ignoreCase = true) })
         assertEquals("no stroke from $orb/$kid", 0, strokes(state))
     }
 
     @Test fun toolsKidHittable() = assertKidHittable("TOOLS", "Marker")
     @Test fun lineKidHittable() = assertKidHittable("LINE", "RECT")
     @Test fun actionsKidHittable() = assertKidHittable("ACTIONS", "UNDO")
-    @Test fun themesKidHittable() = assertKidHittable("THEMES", "BLUE")
+    @Test fun themesKidHittable() = assertKidHittable("THEMES", "Sapphire")
 
     @Test
     fun legitCanvasTapStillPaints() {

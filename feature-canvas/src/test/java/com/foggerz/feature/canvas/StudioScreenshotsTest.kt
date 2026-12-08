@@ -33,6 +33,8 @@ class StudioScreenshotsTest {
     private var contentSet = false
 
     private fun shoot(name: String, theme: GlassThemeKind, seed: StudioUiSeed) {
+        // Each shot starts fresh (no "Session restored" toast from the last one).
+        java.io.File(compose.activity.filesDir, "autosave.foggerz").delete()
         themeState.value = theme
         seedState.value = seed
         keyState.value++
@@ -56,6 +58,13 @@ class StudioScreenshotsTest {
         val bmp = android.graphics.Bitmap.createBitmap(
             view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888,
         )
+        // Robolectric only draws Views when asked: a first pass lets the
+        // CanvasView report its paper bounds (frame chip + capacity badge),
+        // then the settled frame is captured.
+        view.draw(android.graphics.Canvas(bmp))
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        bmp.eraseColor(0)
         view.draw(android.graphics.Canvas(bmp))
         val dir = File(System.getProperty("foggerz.screens.dir") ?: "build/screens").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use {
@@ -69,17 +78,22 @@ class StudioScreenshotsTest {
         Device("moto", "w960dp-h432dp-land-400dpi"),
     )
 
+    private val calm = StudioUiSeed(overlay = "")
     private val states = listOf<Pair<String, StudioUiSeed>>(
-        "calm" to StudioUiSeed(),
-        "tools" to StudioUiSeed(fans = FanStack(open = listOf("TOOLS"))),
-        "line" to StudioUiSeed(fans = FanStack(open = listOf("LINE"))),
-        "color" to StudioUiSeed(fans = FanStack(open = listOf("COLOR"))),
-        "fx" to StudioUiSeed(fans = FanStack(open = listOf("FX"))),
-        "actions" to StudioUiSeed(fans = FanStack(open = listOf("ACTIONS"))),
-        "themes" to StudioUiSeed(fans = FanStack(open = listOf("THEMES"))),
-        "frames" to StudioUiSeed(showSheet = true),
-        "layers" to StudioUiSeed(layersOpen = true),
+        "calm" to calm,
+        "tools" to calm.copy(fans = FanStack(open = listOf("TOOLS"))),
+        "line" to calm.copy(fans = FanStack(open = listOf("LINE"))),
+        "color" to calm.copy(fans = FanStack(open = listOf("COLOR"))),
+        "fx" to calm.copy(fans = FanStack(open = listOf("FX"))),
+        "actions" to calm.copy(fans = FanStack(open = listOf("ACTIONS"))),
+        "themes" to calm.copy(fans = FanStack(open = listOf("THEMES"))),
+        "framesfan" to calm.copy(fans = FanStack(open = listOf("FRAMES"))),
+        "layersfan" to calm.copy(fans = FanStack(open = listOf("LAYERS"))),
+        "selectfan" to calm.copy(fans = FanStack(open = listOf("SELECT"))),
+        "sheet" to calm.copy(showSheet = true),
+        "layers" to calm.copy(layersOpen = true),
     )
+    private val overlays = listOf("start", "studio", "help", "gallery")
 
     private fun runAll(device: Device) {
         for (theme in listOf(GlassThemeKind.ROSE, GlassThemeKind.BLUE)) {
@@ -87,6 +101,9 @@ class StudioScreenshotsTest {
                 shoot("${device.tag}-${theme.name.lowercase()}-$st", theme, seed)
             }
         }
+        // Every InkFrame theme world, calm.
+        for (theme in GlassThemeKind.entries) shoot("${device.tag}-theme-${theme.name.lowercase()}", theme, calm)
+        for (o in overlays) shoot("${device.tag}-rose-overlay-$o", GlassThemeKind.ROSE, StudioUiSeed(overlay = o))
     }
 
     @Test
