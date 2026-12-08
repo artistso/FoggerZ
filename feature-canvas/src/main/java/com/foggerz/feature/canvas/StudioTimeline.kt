@@ -207,7 +207,7 @@ private fun FrameSquareContent(state: StudioState, onChanged: () -> Unit) {
                 state = state,
                 layer = state.activeLayer,
                 active = true,
-                onFrame = { state.setFrame(it); onChanged() },
+                onFrame = { state.setFrame(it, "timeline"); onChanged() },
                 onMoved = onChanged
             )
         }
@@ -401,6 +401,7 @@ private fun FrameStripForLayer(
                                 } else {
                                     scrubStart = i
                                     scrubOffsetX = 0f
+                                    state.beginFrameGesture("timeline", "timeline scrub")
                                     onFrame(i)
                                 }
                             },
@@ -436,6 +437,7 @@ private fun FrameStripForLayer(
                                         onMoved()
                                     }
                                 }
+                                if (scrubStart != null) state.endFrameGesture("timeline")
                                 dragFrame = null
                                 dragOffsetX = 0f
                                 scrubStart = null
@@ -444,6 +446,7 @@ private fun FrameStripForLayer(
                                 stretchOffsetX = 0f
                             },
                             onDragCancel = {
+                                if (scrubStart != null) state.endFrameGesture("timeline")
                                 dragFrame = null
                                 dragOffsetX = 0f
                                 scrubStart = null
