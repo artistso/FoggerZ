@@ -222,6 +222,7 @@ object GestureMath {
         stageW: Float,
         stageH: Float,
         obstacles: List<FloatArray> = emptyList(),
+        opensUp: Boolean = false,
     ): List<Puck> {
         val count = captionWidths.size
         if (count <= 0) return emptyList()
@@ -232,9 +233,13 @@ object GestureMath {
         fun puckAt(k: Int, deg: Double, radius: Float, diameter: Float, ring: Int): Puck {
             val cw = captionWidths[k]
             val rad = Math.toRadians(deg)
+            // opensUp (bottom-bar orbs): 0° points straight up, the arc
+            // sweeps left → right; otherwise 0° is level, opening sideways.
+            val px = if (opensUp) anchorX + radius * sin(rad) else anchorX + radius * cos(rad) * dir
+            val py = if (opensUp) anchorY - radius * cos(rad) else anchorY + radius * sin(rad)
             return Puck(
-                cx = (anchorX + radius * cos(rad) * dir).toFloat(),
-                cy = (anchorY + radius * sin(rad)).toFloat(),
+                cx = px.toFloat(),
+                cy = py.toFloat(),
                 diameter = diameter, index = k, width = maxOf(diameter, cw ?: 0f), caption = cw != null, ring = ring,
             )
         }
@@ -367,4 +372,67 @@ object GestureMath {
 
     fun hits(rect: FloatArray, x: Float, y: Float): Boolean =
         x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]
+
+    // ---- InkFrame gestures --------------------------------------------------
+
+    /**
+     * Multi-finger tap recogniser: 2 = undo, 3 = redo (InkFrame/Procreate).
+     * Returns the finger count when the gesture was a quick, still tap,
+     * otherwise 0 (pinches, pans and long holds never fire).
+     */
+    fun isMultiFingerTap(maxPointers: Int, durationMs: Long, moved: Boolean): Int =
+        if (!moved && durationMs in 0L..MULTI_TAP_MS && maxPointers in 2..3) maxPointers else 0
+
+    const val MULTI_TAP_MS = 320L
+
+    /**
+     * QuickShape: classify a freehand stroke (canvas points) as a straight
+     * "line" or a closed "ellipse" and return the clean replacement path,
+     * or null when the stroke is neither (a scribble stays a scribble).
+     */
+    fun quickShape(pts: List<com.foggerz.core.common.Vec2>): Pair<String, List<com.foggerz.core.common.Vec2>>? {
+        if (pts.size < 3) return null
+        val a = pts.first(); val b = pts.last()
+        var len = 0f
+        for (i in 1 until pts.size) len += pts[i - 1].distanceTo(pts[i])
+        if (len < 12f) return null
+        val chord = a.distanceTo(b)
+        // Line: path length within 8% of the chord and every point near it.
+        if (chord > 0f && len / chord < 1.08f) {
+            val dx = b.x - a.x; val dy = b.y - a.y
+            val maxDev = pts.maxOf { kotlin.math.abs((it.x - a.x) * dy - (it.y - a.y) * dx) / chord }
+            if (maxDev < maxOf(6f, chord * 0.06f)) return "line" to listOf(a, b)
+        }
+        // Ellipse: the stroke returns near its start and fits its bbox ellipse.
+        val minX = pts.minOf { it.x }; val maxX = pts.maxOf { it.x }
+        val minY = pts.minOf { it.y }; val maxY = pts.maxOf { it.y }
+        val rx = (maxX - minX) / 2f; val ry = (maxY - minY) / 2f
+        if (rx < 6f || ry < 6f) return null
+        val diag = kotlin.math.hypot(maxX - minX, maxY - minY)
+        if (chord > diag * 0.22f) return null
+        val cx = (minX + maxX) / 2f; val cy = (minY + maxY) / 2f
+        var err = 0f
+        for (p in pts) {
+            val nx = (p.x - cx) / rx; val ny = (p.y - cy) / ry
+            err += kotlin.math.abs(kotlin.math.sqrt(nx * nx + ny * ny) - 1f)
+        }
+        if (err / pts.size > 0.16f) return null
+        val steps = maxOf(24, ((rx + ry) * 1.6f).toInt())
+        val out = (0..steps).map {
+            val t = it.toFloat() / steps * (2 * Math.PI).toFloat()
+            com.foggerz.core.common.Vec2(cx + rx * kotlin.math.cos(t), cy + ry * kotlin.math.sin(t))
+        }
+        return "ellipse" to out
+    }
+
+    /**
+     * Palm rejection (Actions ▸ Palm): a contact wider than [PALM_MAJOR_DP]
+     * is a hand, and a finger landing within [PEN_GRACE_MS] of the pen being
+     * seen (hovering or drawing) is the drawing hand resting on the glass.
+     */
+    fun isPalm(touchMajorDp: Float, msSincePen: Long): Boolean =
+        touchMajorDp > PALM_MAJOR_DP || msSincePen in 0L until PEN_GRACE_MS
+
+    const val PALM_MAJOR_DP = 30f
+    const val PEN_GRACE_MS = 600L
 }

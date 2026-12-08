@@ -144,6 +144,7 @@ class CpuPaintEngine(
         strokeColor = color
         dirty.reset()
         strokeBeforeFull = px.copyOf()
+        CpuBrush.resetStrokeState()
         addDabs(activeStroke!!.add(first))
     }
 
@@ -166,8 +167,16 @@ class CpuPaintEngine(
                 out
             }
         }
-        for (d in guarded) dirty.addCircle(d.center.x, d.center.y, d.size)
-        CpuBrush.stamp(px, canvasWidth, canvasHeight, brush, strokeColor, guarded)
+        val sym = symmetryCopies(guarded)
+        // Halo/flare brushes reach past the nib: grow the dirty rect to match.
+        val reach = when (brush.kind) {
+            com.foggerz.core.model.BrushKind.NEON -> 5.4f
+            com.foggerz.core.model.BrushKind.STAR -> 2.2f
+            com.foggerz.core.model.BrushKind.FROST -> 1.2f
+            else -> 1f
+        }
+        for (d in sym) dirty.addCircle(d.center.x, d.center.y, d.size * reach)
+        CpuBrush.stamp(px, canvasWidth, canvasHeight, brush, strokeColor, sym)
         bump(strokeCelId)
     }
 
@@ -259,6 +268,65 @@ class CpuPaintEngine(
         radiusGuard = null
         dabIndex = 0
     }
+
+    // ---- InkFrame LINE > Sym: radial symmetry around the canvas centre ------
+
+    /** 1 = off; 2 / 4 / 6 / 8 / 12 = every dab repeated N-fold (web dabSym). */
+    var symmetry: Int = 1
+
+    private fun symmetryCopies(dabs: List<Dab>): List<Dab> {
+        val n = symmetry
+        if (n <= 1) return dabs
+        val cx = canvasWidth * 0.5f
+        val cy = canvasHeight * 0.5f
+        val out = ArrayList<Dab>(dabs.size * n)
+        for (d in dabs) {
+            val dx = d.center.x - cx
+            val dy = d.center.y - cy
+            for (k in 0 until n) {
+                val a = (2.0 * Math.PI * k / n)
+                val cs = kotlin.math.cos(a).toFloat()
+                val sn = kotlin.math.sin(a).toFloat()
+                out += d.copy(
+                    center = com.foggerz.core.common.Vec2(cx + dx * cs - dy * sn, cy + dx * sn + dy * cs),
+                    rotationRad = d.rotationRad + a.toFloat(),
+                )
+            }
+        }
+        return out
+    }
+
+    // ---- Whole-cel pixel operations with undo (FX, Select, Clear, Import) ---
+
+    /**
+     * Runs [op] on the cel's pixels; when it changed anything, records ONE
+     * undo step covering the changed bounding box. Returns whether the cel
+     * changed. FX filters, selection delete/move, frame clear and image
+     * import all go through here so Undo/Redo treat them like strokes.
+     */
+    fun applyOp(surfaceId: Long, op: (IntArray) -> Unit): Boolean {
+        val px = pixels(surfaceId)
+        val before = px.copyOf()
+        op(px)
+        var l = canvasWidth; var t = canvasHeight; var r = -1; var b = -1
+        for (y in 0 until canvasHeight) {
+            val row = y * canvasWidth
+            for (x in 0 until canvasWidth) {
+                if (px[row + x] != before[row + x]) {
+                    if (x < l) l = x; if (x > r) r = x
+                    if (y < t) t = y; if (y > b) b = y
+                }
+            }
+        }
+        if (r < 0) return false
+        val rect = IntRect(l, t, r - l + 1, b - t + 1)
+        pushUndo(Snapshot(surfaceId, rect, slice(before, rect), slice(px, rect)))
+        bump(surfaceId)
+        return true
+    }
+
+    /** Clears a cel's pixels (undoable). */
+    fun clearSurface(surfaceId: Long): Boolean = applyOp(surfaceId) { java.util.Arrays.fill(it, 0) }
 
     /** Counts alpha>0 pixels, sampling every 4th pixel (PaintEngine parity). */
     private fun countNonTransparent(argb: IntArray): Pair<Int, Int> {
