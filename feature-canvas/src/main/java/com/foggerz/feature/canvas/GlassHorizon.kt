@@ -71,7 +71,21 @@ import kotlin.math.roundToInt
  * his own creation. It was built first as HTML/TypeScript, then converted —
  * this native Kotlin implementation is the correction of that sequencing.
  */
-enum class GlassThemeKind { ROSE, BLUE, GRAPHITE }
+/**
+ * The eight InkFrame theme worlds (web `themes[]`, inkframesv5 index.html):
+ * ROSE = "Glass Horizon" (default), BLUE = "Sapphire", GRAPHITE = "Graphite"
+ * keep their FoggerZ enum names so saved prefs and tests carry over.
+ */
+enum class GlassThemeKind(val title: String) {
+    ROSE("Glass Horizon"),
+    AURORA("Aurora"),
+    BLUE("Sapphire"),
+    EMBER("Ember"),
+    AMETHYST("Amethyst"),
+    GRAPHITE("Graphite"),
+    GOLD_DUSK("Gold Dusk"),
+    MINT("Mint Glass"),
+}
 
 data class GlassPalette(
     val accent: Color,
@@ -82,10 +96,14 @@ data class GlassPalette(
     val deepBg: Color,
     /** God-ray haze tint (upper-left light source of the Glass Horizon poster). */
     val haze: Color = rose,
+    /** The theme's horizon: six radial stops at 0/14/38/64/86/100 % (web --bg). */
+    val horizon: List<Color> = listOf(blush, rose, accent, accentDeep, violet, deepBg),
+    /** The theme's eight COLOR-fan swatches (web `sw`). */
+    val swatches: List<Color> = listOf(accent, accentDeep, rose, blush, violet),
 ) {
     // Poster tokens ("The Glass Horizon", Steven 2026-12-04): the four-tone
-    // ramp every surface is lit from. Aliases onto the web tokens so the
-    // BLUE / GRAPHITE sets map through the same roles.
+    // ramp every surface is lit from. Aliases onto the web tokens so every
+    // theme world maps through the same roles.
     /** Shadows — Deep Magenta #880057 on ROSE. */
     val shadow: Color get() = accentDeep
     /** Midtones — Rose Quartz #F7CAC9 on ROSE (the web --rose token; the poster's garbled value reads ~#F7C8C5). */
@@ -111,30 +129,62 @@ data class GlassPalette(
             start = Offset.Zero,
             end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
         )
+    /** Web `.glass`: 160° gradient glass-strong (rose 20 %) -> glass (rose 12 %). */
     val glassBrush: Brush
-        get() = Brush.linearGradient(listOf(blush.copy(alpha = 0.20f), blush.copy(alpha = 0.08f)))
+        get() = Brush.linearGradient(listOf(rose.copy(alpha = 0.26f), rose.copy(alpha = 0.12f)))
     val accentBrush: Brush get() = Brush.linearGradient(listOf(blush, accent))
 }
 
+private fun c(hex: Long) = Color(hex or 0xFF000000)
+private fun world(
+    a: Long, d: Long, rose: Long, blush: Long, v: Long, deep: Long,
+    horizon: List<Long>, sw: List<Long>,
+) = GlassPalette(
+    accent = c(a), accentDeep = c(d), rose = c(rose), blush = c(blush), violet = c(v), deepBg = c(deep),
+    haze = c(rose), horizon = horizon.map(::c), swatches = sw.map(::c),
+)
+
+/** Verbatim InkFrame theme tokens (a, d, rose, blush, v, bg stops, sw). */
 val GlassPalettes: Map<GlassThemeKind, GlassPalette> = mapOf(
-    // The web default theme, verbatim tokens = the poster palette.
-    GlassThemeKind.ROSE to GlassPalette(
-        accent = Color(0xFFBB0037), accentDeep = Color(0xFF880057),
-        rose = Color(0xFFF7CAC9), blush = Color(0xFFFFF0F3),
-        violet = Color(0xFF2A001A), deepBg = Color(0xFF1A001A),
-        haze = Color(0xFFF7CAC9),
+    GlassThemeKind.ROSE to world(
+        0xBB0037, 0x880057, 0xF7CAC9, 0xFFF0F3, 0x2A001A, 0x1A001A,
+        listOf(0xFFD9E2, 0xF7CAC9, 0xD77FA0, 0xA52766, 0x4D0A33, 0x1A001A),
+        listOf(0xBB0037, 0x880057, 0xF7CAC9, 0xFFF0F3, 0x2A001A, 0xD77FA0, 0xA52766, 0x7A1746),
     ),
-    GlassThemeKind.BLUE to GlassPalette(
-        accent = Color(0xFF2E7CD6), accentDeep = Color(0xFF1D4E89),
-        rose = Color(0xFFBFD9F2), blush = Color(0xFFEDF4FF),
-        violet = Color(0xFF0A1A2A), deepBg = Color(0xFF060D18),
-        haze = Color(0xFFBFD9F2),
+    GlassThemeKind.AURORA to world(
+        0x1F9C6B, 0x0F5C45, 0xBFE9D6, 0xEAFFF6, 0x04211A, 0x04211A,
+        listOf(0xD8FFF0, 0xBFE9D6, 0x5FC79B, 0x1F9C6B, 0x0C4A37, 0x04211A),
+        listOf(0x1F9C6B, 0x0F5C45, 0xBFE9D6, 0xEAFFF6, 0x04211A, 0x57C79B, 0x127A55, 0x0A3A2B),
     ),
-    GlassThemeKind.GRAPHITE to GlassPalette(
-        accent = Color(0xFF8A8F98), accentDeep = Color(0xFF2C2E34),
-        rose = Color(0xFFC9CCD4), blush = Color(0xFFF2F3F5),
-        violet = Color(0xFF17181C), deepBg = Color(0xFF0B0B10),
-        haze = Color(0xFFE6E8EE),
+    GlassThemeKind.BLUE to world(
+        0x2F6DF2, 0x14367A, 0xBCD2FF, 0xEEF4FF, 0x050A24, 0x050A24,
+        listOf(0xDBE7FF, 0xBCD2FF, 0x6F9BF5, 0x2F6DF2, 0x15306E, 0x050A24),
+        listOf(0x2F6DF2, 0x14367A, 0xBCD2FF, 0xEEF4FF, 0x050A24, 0x5B8AF5, 0x1D4AA8, 0x0C1C4A),
+    ),
+    GlassThemeKind.EMBER to world(
+        0xE3552B, 0x8A2410, 0xFFCDAB, 0xFFF0E6, 0x2A0A04, 0x2A0A04,
+        listOf(0xFFE2CF, 0xFFCDAB, 0xF2864F, 0xE3552B, 0x6E1C0A, 0x2A0A04),
+        listOf(0xE3552B, 0x8A2410, 0xFFCDAB, 0xFFF0E6, 0x2A0A04, 0xF2864F, 0xB53A17, 0x5C1606),
+    ),
+    GlassThemeKind.AMETHYST to world(
+        0x8E44C0, 0x4D1F70, 0xE3C9F7, 0xF7EEFF, 0x1A0428, 0x1A0428,
+        listOf(0xF0DDFF, 0xE3C9F7, 0xB06FE0, 0x8E44C0, 0x3C1758, 0x1A0428),
+        listOf(0x8E44C0, 0x4D1F70, 0xE3C9F7, 0xF7EEFF, 0x1A0428, 0xB06FE0, 0x6A2E96, 0x34114E),
+    ),
+    GlassThemeKind.GRAPHITE to world(
+        0x8A8F99, 0x4A4F57, 0xCFD4DC, 0xF2F4F7, 0x15171C, 0x15171C,
+        listOf(0xE7EAEF, 0xCFD4DC, 0x9AA0AA, 0x6F757E, 0x2C2E34, 0x15171C),
+        listOf(0x8A8F99, 0x4A4F57, 0xCFD4DC, 0xF2F4F7, 0x15171C, 0xA8ADB6, 0x5E636B, 0x2A2D33),
+    ),
+    GlassThemeKind.GOLD_DUSK to world(
+        0xD9A328, 0x8A6310, 0xF3DCA0, 0xFFF7E3, 0x261A04, 0x261A04,
+        listOf(0xFFF1C9, 0xF3DCA0, 0xE0B94E, 0xD9A328, 0x6E4F0C, 0x261A04),
+        listOf(0xD9A328, 0x8A6310, 0xF3DCA0, 0xFFF7E3, 0x261A04, 0xE0B94E, 0xA87C18, 0x4E3908),
+    ),
+    GlassThemeKind.MINT to world(
+        0x1FB6A6, 0x0F6B62, 0xB8EFE7, 0xE8FFFB, 0x042320, 0x042320,
+        listOf(0xD6FFF8, 0xB8EFE7, 0x5FD6C7, 0x1FB6A6, 0x0C544C, 0x042320),
+        listOf(0x1FB6A6, 0x0F6B62, 0xB8EFE7, 0xE8FFFB, 0x042320, 0x5FD6C7, 0x138C80, 0x0A423C),
     ),
 )
 
@@ -262,10 +312,94 @@ fun GlassCard(palette: GlassPalette, modifier: Modifier = Modifier, content: @Co
 }
 
 /**
- * An edge orb: a glass circle with a label beneath, as on the InkFrame rails.
- * Tapping fires [onClick]; long-press fires [onLongClick] (pin its fan).
- * A pinned orb wears a second white ring. The caller layers the orb's fan
- * over the stage.
+ * InkFrame `.glass` disc surface: 160° glass gradient (or the accent when
+ * [on]), the dark optical lens behind the glyph (`.orb::after`), a lit top
+ * rim and the 1 px stroke. Shared by orbs, kids and pills.
+ */
+fun Modifier.inkGlass(
+    palette: GlassPalette,
+    shape: androidx.compose.ui.graphics.Shape = CircleShape,
+    on: Boolean = false,
+    lens: Boolean = true,
+    elevation: androidx.compose.ui.unit.Dp = 10.dp,
+): Modifier = this
+    .shadow(elevation, shape, ambientColor = Color(0xFF14000E), spotColor = Color(0xFF14000E))
+    .clip(shape)
+    // backdrop-filter: saturate(150%) over the theme world reads as an
+    // accent-tinted pane; a light accent wash stands in for it natively.
+    .background(if (on) Color.Transparent else palette.accent.copy(alpha = 0.16f))
+    .background(
+        if (on) Brush.linearGradient(listOf(palette.accent, palette.accentDeep))
+        else Brush.linearGradient(listOf(palette.rose.copy(alpha = 0.34f), palette.rose.copy(alpha = 0.16f))),
+    )
+    .drawBehind {
+        if (lens) {
+            drawRect(
+                Brush.radialGradient(
+                    0f to Color(0x5714000E),
+                    0.72f to Color(0x0014000E),
+                    center = Offset(size.width * 0.5f, size.height * 0.42f),
+                    radius = size.minDimension * 0.5f,
+                ),
+            )
+        }
+        // inset 0 1px 0 var(--rim): the lit upper edge.
+        drawRect(
+            Brush.verticalGradient(
+                0f to palette.highlight.copy(alpha = 0.42f),
+                0.10f to Color.Transparent,
+            ),
+        )
+    }
+    .border(1.dp, if (on) palette.rim else palette.rose.copy(alpha = 0.40f), shape)
+
+/** Web `--dim`: the label tint (blush pulled toward the rose midtone). */
+val GlassPalette.dim: Color
+    get() = Color(
+        red = blush.red * 0.55f + rose.red * 0.45f,
+        green = blush.green * 0.55f + rose.green * 0.45f,
+        blue = blush.blue * 0.55f + rose.blue * 0.45f,
+    )
+
+/** InkFrame label text: 10 sp, uppercase, .12em tracking, heavy, shadowed. */
+@Composable
+fun InkLabel(
+    text: String,
+    palette: GlassPalette,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    readable: Boolean = false,
+    size: androidx.compose.ui.unit.TextUnit = 10.sp,
+) {
+    Text(
+        text = text.uppercase(),
+        color = if (selected || readable) palette.highlight else palette.dim,
+        fontSize = size,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = 1.2.sp,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        style = androidx.compose.ui.text.TextStyle(
+            shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1.5f), 4f),
+        ),
+        modifier = modifier.then(
+            if (readable) Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0x750A000A))
+                .border(1.dp, palette.highlight.copy(alpha = 0.2f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+            else Modifier,
+        ),
+    )
+}
+
+/**
+ * An edge orb, InkFrame form: a 58 dp glass disc (44 dp compact) with its
+ * line glyph and an uppercase label beneath. Tapping fires [onClick];
+ * long-press fires [onLongClick] (pin its fan). An open orb glows accent
+ * and hides its label (the fan's kids carry the captions); a pinned orb
+ * wears a white ring.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -280,87 +414,102 @@ fun OrbButton(
     onDiscPositioned: (LayoutCoordinates) -> Unit = {},
     /** Smaller disc for short stages; the touch target stays >= 48 dp. */
     compact: Boolean = false,
+    glyph: String? = null,
+    readable: Boolean = false,
+    caption: String = label,
 ) {
+    val disc = if (compact) 44.dp else 58.dp
     Column(
         modifier = modifier
             .claimTouches()
-            .widthIn(min = 56.dp)
+            .widthIn(min = 58.dp)
             .heightIn(min = 48.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .size(if (compact) 42.dp else 54.dp)
-                // The fan anchors on this MEASURED disc centre (not on a
-                // constant that assumed a label height and rail spacing).
+                .size(disc)
+                // The fan anchors on this MEASURED disc centre.
                 .onGloballyPositioned(onDiscPositioned)
-                .clip(CircleShape)
-                .background(palette.deepShadow.copy(alpha = 0.30f))
-                .background(if (selected) palette.accentBrush else palette.glassBrush)
                 .drawBehind {
-                    // Specular highlight from the upper-left light.
-                    drawCircle(
-                        Brush.radialGradient(
-                            0f to palette.highlight.copy(alpha = if (selected) 0.55f else 0.35f),
-                            1f to Color.Transparent,
-                            center = Offset(size.width * 0.32f, size.height * 0.26f),
-                            radius = size.minDimension * 0.5f,
-                        ),
-                    )
+                    if (selected) {
+                        // .node.open > .orb: 0 0 22px rgba(187,0,55,.5)
+                        drawCircle(
+                            Brush.radialGradient(
+                                0.55f to palette.accent.copy(alpha = 0.5f),
+                                1f to Color.Transparent,
+                                center = center, radius = size.minDimension * 0.5f + 22.dp.toPx(),
+                            ),
+                            radius = size.minDimension * 0.5f + 22.dp.toPx(),
+                        )
+                    }
                 }
-                .border(if (pinned) 2.5.dp else 1.2.dp, if (pinned) Color.White else Color.Transparent, CircleShape)
-                .border(1.2.dp, palette.rimLight, CircleShape),
+                .inkGlass(palette, elevation = 12.dp)
+                .then(if (pinned) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (selected) 12.dp else 9.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) Color.White else palette.rim),
-            )
+            if (glyph != null && InkGlyphs.all.containsKey(glyph)) {
+                InkGlyph(glyph, size = if (compact) 21.dp else 26.dp)
+            } else {
+                Text(label.take(2), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-        Text(
-            text = label,
-            color = if (selected) Color.White else palette.highlight,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(top = if (compact) 1.dp else 4.dp),
+        InkLabel(
+            caption, palette, readable = readable,
+            modifier = Modifier.padding(top = if (compact) 1.dp else 4.dp)
+                .graphicsLayer { alpha = if (selected) 0f else 1f },
         )
     }
 }
 
+/** A dial kid's value: dragging the kid up/down (or sideways) steps it. */
+data class KidDial(
+    val value: Int,
+    val min: Int,
+    val max: Int,
+    val onChange: (Int) -> Unit,
+) {
+    val fraction: Float get() = if (max <= min) 0f else ((value - min).toFloat() / (max - min)).coerceIn(0f, 1f)
+}
+
 /**
- * One kid in an orb fan. [swatch], when set, draws the disc as a quartered
- * colour disc (THEMES) and moves the label to a caption.
+ * One kid in an orb fan (InkFrame `.kid`): a 48 dp glass disc with a line
+ * [glyph] and a caption. Variants: [dial] (value + gauge ring, drag to
+ * change), [solid] (a colour swatch), [swatch] (quartered theme disc),
+ * [thumb] (frame thumbnail with a number [badge]). [selected] = `.on`
+ * (accent fill). Long-press fires [onLongClick] when set.
  */
 data class FanKid(
     val label: String,
     val selected: Boolean = false,
     val swatch: List<Color>? = null,
+    val glyph: String? = null,
+    val dial: KidDial? = null,
+    val solid: Color? = null,
+    val thumb: androidx.compose.ui.graphics.ImageBitmap? = null,
+    val badge: String? = null,
+    val onLongClick: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
-/** Caption width for layout: null when the label fits inside the disc. */
+/** Caption width for layout: every InkFrame kid carries a caption. */
 fun FanKid.captionWidth(fontScale: Float = 1f): Float? =
-    GestureMath.captionWidth(label, forceCaption = swatch != null, fontScale = fontScale)
+    GestureMath.captionWidth(label, forceCaption = true, fontScale = fontScale)
 
 enum class FanSide { LEFT, RIGHT }
 
 /**
- * A radial fan of kid pucks arcing away from an edge orb. Geometry comes
- * from [GestureMath.layoutFan] (computed by the caller so the ring can dim
- * the beads under it): collision-aware rings, 10 sp captions, clear of
- * the other orbs and the stage edges. Each kid's disc AND caption are one
- * tap target and claim their touches, so a pick can never fall through.
+ * A radial fan of InkFrame kids around an orb. Geometry comes from
+ * [GestureMath.layoutFan] (computed by the caller so the ring can dim the
+ * beads under it). Each kid's disc AND caption are one tap target and
+ * claim their touches, so a pick can never fall through.
  *
- * Open/close is a spring: kids fly out from the orb with a short stagger
- * and fold back into it. [visible] drives it; while closing the kids are
- * drawn but no longer take touches.
+ * Open/close follows the web `.kid` transition: kids fly out from the orb
+ * centre scaling .35 → 1 with a slight overshoot and a short stagger, and
+ * fold back into it. Faint dotted spokes join the orb to each kid.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OrbFan(
     kids: List<FanKid>,
@@ -370,53 +519,40 @@ fun OrbFan(
     anchorDp: Offset,
     onKidTap: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    readable: Boolean = false,
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(visible) {
         progress.animateTo(
             if (visible) 1f else 0f,
-            if (visible) spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)
+            if (visible) spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
             else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         )
     }
     if (kids.isEmpty() || (!visible && progress.value <= 0.001f)) return
-    // Puck fans in Steven's Glass Horizon form: colour discs whose fills
-    // cycle the concept colour selector: deep magenta, rose quartz, shadow
-    // magenta, blush white, forbidden deep violet (palette tokens, so the
-    // blue/graphite themes recolour too).
-    val puckColors = listOf(
-        palette.accentDeep, palette.rose, palette.accent, palette.blush, palette.violet,
-    )
     Box(modifier = modifier.fillMaxSize()) {
-        // Faint guide arcs from the orb through each ring (the web build's
-        // dotted radiating arcs, as one quiet line per ring).
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val rings = pucks.groupBy { it.ring }
-            for ((_, rp) in rings) {
-                val r = rp.first().let { kotlin.math.hypot(it.cx - anchorDp.x, it.cy - anchorDp.y) }.dp.toPx() * progress.value
-                if (r <= 0f) continue
-                drawCircle(
-                    palette.highlight.copy(alpha = 0.10f * progress.value),
-                    radius = r,
-                    center = Offset(anchorDp.x.dp.toPx(), anchorDp.y.dp.toPx()),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                        width = 1.dp.toPx(),
-                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 6.dp.toPx())),
-                    ),
+            val o = Offset(anchorDp.x.dp.toPx(), anchorDp.y.dp.toPx())
+            for (p in pucks) {
+                val k = Offset(p.cx.dp.toPx(), p.cy.dp.toPx())
+                val end = o + (k - o) * progress.value.coerceIn(0f, 1f)
+                drawLine(
+                    palette.highlight.copy(alpha = 0.34f * progress.value.coerceIn(0f, 1f)),
+                    o, end,
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx())),
                 )
             }
         }
         val n = pucks.size.coerceAtLeast(1)
         for (p in pucks) {
             val kid = kids.getOrNull(p.index) ?: continue
-            val fill = puckColors[p.index % puckColors.size]
-            val lightPuck = fill == palette.rose || fill == palette.blush
-            // Stagger: later kids trail slightly behind the spring.
-            val lag = 0.35f * p.index / n
-            val t = ((progress.value - lag) / (1f - lag)).coerceIn(0f, 1.2f)
+            val lag = 0.30f * p.index / n
+            val t = ((progress.value - lag) / (1f - lag)).coerceIn(0f, 1.15f)
             val dx = (p.cx - anchorDp.x) * (t - 1f)
             val dy = (p.cy - anchorDp.y) * (t - 1f)
             val hit = GestureMath.kidHitRect(p)
+            val dial = kid.dial
             Column(
                 modifier = Modifier
                     .offset(x = hit[0].dp, y = hit[1].dp)
@@ -424,84 +560,121 @@ fun OrbFan(
                     .graphicsLayer {
                         translationX = dx.dp.toPx()
                         translationY = dy.dp.toPx()
-                        val sc = (0.4f + 0.6f * t).coerceAtMost(1.05f)
+                        val sc = (0.35f + 0.65f * t).coerceAtMost(1.06f)
                         scaleX = sc; scaleY = sc
                         alpha = t.coerceIn(0f, 1f)
                     }
                     .then(
-                        if (visible) Modifier.claimTouches().clickable { onKidTap(kid.label); kid.onClick() }
-                        // Closing (fold-back) kids still own their touches so a
-                        // tap on a fading kid never paints on the canvas.
-                        else Modifier.claimTouches(),
+                        if (!visible) Modifier.claimTouches()
+                        else if (dial != null) Modifier.claimTouches().dialDrag(dial)
+                        else Modifier.claimTouches().combinedClickable(
+                            onClick = { onKidTap(kid.label); kid.onClick() },
+                            onLongClick = kid.onLongClick?.let { lc -> { onKidTap(kid.label + " (hold)"); lc() } },
+                        ),
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val sw = kid.swatch
-                Box(
-                    modifier = Modifier
-                        .size(p.diameter.dp)
-                        .clip(CircleShape)
-                        .then(
-                            if (sw != null) Modifier.drawBehind {
-                                // Quartered theme disc.
-                                for (q in 0 until 4) {
-                                    drawArc(sw[q % sw.size], startAngle = -90f + q * 90f, sweepAngle = 90f, useCenter = true)
-                                }
-                            } else Modifier.background(
-                                if (kid.selected) palette.accentBrush
-                                else Brush.linearGradient(listOf(fill, fill.copy(alpha = 0.78f))),
-                            ),
-                        )
-                        .drawBehind {
-                            drawCircle(
-                                Brush.radialGradient(
-                                    0f to Color.White.copy(alpha = 0.28f),
-                                    1f to Color.Transparent,
-                                    center = Offset(size.width * 0.32f, size.height * 0.26f),
-                                    radius = size.minDimension * 0.45f,
-                                ),
-                            )
-                        }
-                        .border(
-                            if (kid.selected) 2.5.dp else 1.2.dp,
-                            if (kid.selected) Color.White else palette.rim,
-                            CircleShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!p.caption) {
-                        Text(
-                            text = kid.label,
-                            color = if (lightPuck && !kid.selected) palette.deepShadow else Color.White,
-                            fontSize = GestureMath.CAPTION_SP.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                if (p.caption) {
-                    Text(
-                        text = kid.label,
-                        color = if (kid.selected) Color.White else palette.highlight,
-                        fontSize = GestureMath.CAPTION_SP.sp,
-                        fontWeight = if (kid.selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            // Legible over bright paper: a deep-shadow pill behind the caption.
-                            .background(palette.deepShadow.copy(alpha = 0.55f))
-                            .padding(horizontal = 4.dp),
-                    )
-                }
+                InkKidDisc(kid, p.diameter.dp, palette)
+                InkLabel(
+                    kid.label, palette, selected = kid.selected, readable = readable, size = 10.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
         }
     }
 }
 
+/** Vertical/horizontal drag on a dial kid steps its value (one step per 6 dp). */
+fun Modifier.dialDrag(dial: KidDial): Modifier = this.pointerInput(dial.min, dial.max) {
+    var acc = 0f
+    var current = dial.value
+    detectDragGestures(
+        onDragStart = { acc = 0f; current = dial.value },
+        onDrag = { change, drag ->
+            change.consume()
+            acc += -drag.y + drag.x
+            val step = 6.dp.toPx()
+            while (acc >= step) { acc -= step; current = (current + 1).coerceAtMost(dial.max); dial.onChange(current) }
+            while (acc <= -step) { acc += step; current = (current - 1).coerceAtLeast(dial.min); dial.onChange(current) }
+        },
+    )
+}
+
+/** The kid disc itself (shared by fans and previews). */
+@Composable
+fun InkKidDisc(kid: FanKid, diameter: androidx.compose.ui.unit.Dp, palette: GlassPalette) {
+    val sw = kid.swatch
+    val solid = kid.solid
+    val thumb = kid.thumb
+    val dial = kid.dial
+    Box(
+        modifier = Modifier
+            .size(diameter)
+            .then(
+                when {
+                    sw != null -> Modifier
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(palette.deepShadow.copy(alpha = 0.5f))
+                        .drawBehind {
+                            // .kid.theme .ring: the theme's colours as a ring.
+                            val inset = 4.dp.toPx()
+                            for (q in 0 until 4) {
+                                drawArc(
+                                    sw[q % sw.size], startAngle = -90f + q * 90f, sweepAngle = 90f, useCenter = true,
+                                    topLeft = Offset(inset, inset),
+                                    size = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset),
+                                )
+                            }
+                        }
+                        .border(if (kid.selected) 2.dp else 1.dp, if (kid.selected) palette.blush else palette.rose.copy(alpha = 0.4f), CircleShape)
+                    solid != null -> Modifier
+                        .shadow(if (kid.selected) 14.dp else 8.dp, CircleShape, spotColor = Color.White)
+                        .clip(CircleShape)
+                        .background(solid)
+                        .border(2.dp, if (kid.selected) palette.blush else Color(0x40FFF0F3), CircleShape)
+                    else -> Modifier.inkGlass(palette, on = kid.selected, elevation = 8.dp)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (thumb != null) {
+            androidx.compose.foundation.Image(
+                thumb, contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.padding(3.dp).fillMaxSize().clip(CircleShape),
+            )
+        }
+        if (dial != null) {
+            // .kid.dial .ring: conic gauge, accent to p %, faint rose after.
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val sw2 = 4.dp.toPx()
+                val inset = sw2 / 2f
+                val arcSize = androidx.compose.ui.geometry.Size(size.width - sw2, size.height - sw2)
+                drawArc(palette.rose.copy(alpha = 0.16f), -90f, 360f, false, Offset(inset, inset), arcSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(sw2))
+                drawArc(palette.accent, -90f, 360f * dial.fraction, false, Offset(inset, inset), arcSize,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(sw2))
+            }
+            Text(dial.value.toString(), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        } else if (kid.badge != null) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (kid.selected) palette.accentDeep else Color(0x7A0A000A))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 4.dp),
+            ) { Text(kid.badge, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold) }
+        } else if (sw == null && solid == null && thumb == null) {
+            val g = kid.glyph
+            if (g != null && InkGlyphs.all.containsKey(g)) {
+                InkGlyph(g, size = 21.dp)
+            } else {
+                Text(kid.label.take(3).uppercase(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
 /** A pill chip for the top bar / bottom bar. */
 @Composable
 fun GlassChip(
